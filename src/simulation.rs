@@ -57,6 +57,7 @@ pub enum ParticleKind {
     Heart,
     Zzz,
     Sparkle,
+    Exclamation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +70,7 @@ pub enum CatState {
     Sleeping,
     WalkingToSnow { target_col: usize, push_dir: i8 },
     PushingSnow { push_dir: i8 },
+    Panicking { flee_dir: i8 },
     Happy,
     Held,
 }
@@ -305,6 +307,31 @@ impl Simulation {
         }
     }
 
+    pub fn trigger_panic(&mut self, flee_dir: i8) {
+        if self.state == CatState::Held || self.state == CatState::ClimbingIn {
+            return;
+        }
+        let dir = if flee_dir >= 0 { 1 } else { -1 };
+        let already_panicking = matches!(self.state, CatState::Panicking { .. });
+        self.facing_right = dir > 0;
+        self.carried_snow = 0.0;
+        self.state = CatState::Panicking { flee_dir: dir };
+        self.state_timer = 0.7 + fastrand::f32() * 0.25;
+
+        if !already_panicking {
+            let head_x = self.cat_x + (dir as f32) * 8.0;
+            let head_y = self.cat_y - 34.0;
+            self.particles.push(FloatingParticle {
+                x: head_x,
+                y: head_y,
+                vy: -12.0,
+                life: 0.0,
+                max_life: 0.75,
+                kind: ParticleKind::Exclamation,
+            });
+        }
+    }
+
     pub fn begin_drag(&mut self) {
         self.state = CatState::Held;
         self.carried_snow = 0.0;
@@ -332,7 +359,7 @@ impl Simulation {
             CatState::Sitting => CatPose::Sit,
             CatState::Stretching => CatPose::Stretch,
             CatState::Sleeping => CatPose::Sleep,
-            CatState::WalkingToSnow { .. } => CatPose::Walk,
+            CatState::WalkingToSnow { .. } | CatState::Panicking { .. } => CatPose::Walk,
             CatState::PushingSnow { .. } => CatPose::Push,
             CatState::Happy => CatPose::Happy,
             CatState::Held => CatPose::Held,
@@ -344,6 +371,7 @@ impl Simulation {
         self.time += dt;
 
         let frame_period = match self.state {
+            CatState::Panicking { .. } => 0.055,
             CatState::ClimbingIn => 0.12,
             CatState::WalkingToSnow { .. } => 0.095,
             CatState::PushingSnow { .. } => 0.11,
@@ -620,6 +648,36 @@ impl Simulation {
                 // Stay asleep for the full nap unless snow piles up noticeably (> 6.5px)
                 let max_snow = self.snow_columns.iter().copied().fold(0.0f32, f32::max);
                 if self.state_timer <= 0.0 || max_snow > 6.5 {
+                    self.state = CatState::Idle;
+                    self.state_timer = 0.4;
+                }
+            }
+            CatState::Panicking { flee_dir } => {
+                self.cat_y = self.surface_y_logical;
+                self.facing_right = flee_dir > 0;
+                let dir_f = flee_dir as f32;
+                let speed = 115.0;
+                self.cat_x += dir_f * speed * dt;
+
+                // Kick up frantic little snow puffs behind the running cat
+                if fastrand::f32() < dt * 22.0 {
+                    self.falling_snow.push(FallingSnow {
+                        x: self.cat_x - dir_f * 8.0 + (fastrand::f32() - 0.5) * 6.0,
+                        y: self.surface_y_logical - 1.5,
+                        vx: -dir_f * (12.0 + fastrand::f32() * 16.0),
+                        vy: -10.0 - fastrand::f32() * 14.0,
+                        size: 1,
+                        alpha: 0.9,
+                    });
+                }
+
+                let min_x = win_left + 16.0;
+                let max_x = (win_right - 16.0).max(min_x);
+                let hit_edge = (flee_dir > 0 && self.cat_x >= max_x)
+                    || (flee_dir < 0 && self.cat_x <= min_x);
+                self.cat_x = self.cat_x.clamp(min_x, max_x);
+
+                if hit_edge || self.state_timer <= 0.0 {
                     self.state = CatState::Idle;
                     self.state_timer = 0.4;
                 }

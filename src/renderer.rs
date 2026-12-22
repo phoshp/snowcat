@@ -397,6 +397,16 @@ fn draw_sprites_and_ui_onto(
                 fb.blend_pixel(lx, ly - 1, Rgba(255, 255, 255, a / 2));
                 fb.blend_pixel(lx, ly + 1, Rgba(255, 255, 255, a / 2));
             }
+            ParticleKind::Exclamation => {
+                let a = (fade * 255.0).round() as u8;
+                let outline = Rgba(42, 18, 22, a);
+                let fill = Rgba(255, 86, 86, a);
+                // Crisp outlined '!' bar + dot
+                fb.fill_rect(lx - 2, ly - 1, 4, 8, outline);
+                fb.fill_rect(lx - 1, ly, 2, 6, fill);
+                fb.fill_rect(lx - 2, ly + 8, 4, 4, outline);
+                fb.fill_rect(lx - 1, ly + 9, 2, 2, fill);
+            }
         }
     }
 

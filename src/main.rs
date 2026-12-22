@@ -231,7 +231,29 @@ fn main() {
                             sim.restore_snow(saved);
                         }
                     } else if changed_geom {
+                        let shrink_flee_dir = if let Some(prev) = tracked_win {
+                            if win.width + 3 < prev.width {
+                                let left_moved_in = win.x > prev.x + 2;
+                                let right_moved_in = (win.x + win.width) < (prev.x + prev.width - 2);
+                                if left_moved_in && !right_moved_in {
+                                    // Keep cat's world X consistent while left edge squeezes in
+                                    sim.cat_x -= (win.x - prev.x) as f32;
+                                    Some(1i8) // flee right
+                                } else if right_moved_in {
+                                    Some(-1i8) // flee left
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
                         sim.resize_for_window(win.width, inside_top, false);
+                        if let Some(flee_dir) = shrink_flee_dir {
+                            sim.trigger_panic(flee_dir);
+                        }
                     }
 
                     tracked_win = Some(win);
