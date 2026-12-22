@@ -5,7 +5,7 @@
 <h1 align="center">snowcat</h1>
 
 <p align="center">
-  A lightweight desktop pet in Rust with <code>wgpu</code> shaders. Snow falls onto the top edge of your active window, and a pixel-art cat climbs onto it and rolls snowballs off the sides.
+  A lightweight desktop pet written in Rust. Snow falls onto the top edge of your active window, and a pixel-art cat climbs onto it and rolls snowballs off the sides.
 </p>
 
 Supports **Windows (Win32)** and **Linux (X11 / XWayland)**.

@@ -2,7 +2,7 @@
 name = "snowcat"
 version = "0.2.0"
 edition = "2021"
-description = "A lightweight pixel-art desktop cat that clears falling snow from the top of your active window (CPU-only low-RAM branch)"
+description = "A lightweight pixel-art desktop cat that clears falling snow from the top of your active window"
 license = "MIT"
 
 [dependencies]
