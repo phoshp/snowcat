@@ -28,11 +28,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, IsZoomed, MsgWaitForMultipleObjects, PeekMessageW, RegisterClassW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
     UpdateLayeredWindow, WindowFromPoint, EVENT_OBJECT_LOCATIONCHANGE, GA_ROOT, GWL_EXSTYLE,
-    GWL_STYLE, GWLP_USERDATA, GW_OWNER, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, MSG, OBJID_WINDOW,
-    PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WNDCLASSW, WS_CAPTION,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+    GWL_STYLE, GWLP_USERDATA, GW_HWNDPREV, GW_OWNER, HTCLIENT, HTTRANSPARENT, HWND_TOP, MSG,
+    OBJID_WINDOW, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_QUIT,
+    WM_RBUTTONDOWN, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP, WS_THICKFRAME,
 };
 
 const MIN_WINDOW_WIDTH: i32 = 320;
@@ -97,7 +98,7 @@ impl Win32Overlay {
             });
 
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class_name,
                 w!("SnowCat"),
                 WS_POPUP,
@@ -353,31 +354,42 @@ impl PlatformOverlay for Win32Overlay {
     }
 
     fn set_tracked_window(&mut self, id: Option<u64>, offset_x: i32, offset_y: i32) {
-        self.state.tracked_hwnd = id.map(|v| v as usize as isize).unwrap_or(0);
+        let new_hwnd = id.map(|v| v as usize as isize).unwrap_or(0);
+        let changed = self.state.tracked_hwnd != new_hwnd;
+        self.state.tracked_hwnd = new_hwnd;
         self.state.offset_x = offset_x;
         self.state.offset_y = offset_y;
+        if changed && self.visible && new_hwnd != 0 {
+            unsafe {
+                place_above_tracked(self.hwnd, HWND(new_hwnd as *mut c_void));
+            }
+        }
     }
 
     fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);
-        if self.state.win_x == x && self.state.win_y == y && self.width == w && self.height == h {
-            return;
-        }
+        let geom_changed =
+            self.state.win_x != x || self.state.win_y != y || self.width != w || self.height != h;
         self.state.win_x = x;
         self.state.win_y = y;
         self.width = w;
         self.height = h;
         unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                HWND_TOPMOST,
-                x,
-                y,
-                self.width as i32,
-                self.height as i32,
-                SWP_NOACTIVATE,
-            );
+            if geom_changed {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    HWND::default(),
+                    x,
+                    y,
+                    self.width as i32,
+                    self.height as i32,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+                );
+            }
+            if self.visible && self.state.tracked_hwnd != 0 {
+                place_above_tracked(self.hwnd, HWND(self.state.tracked_hwnd as *mut c_void));
+            }
         }
     }
 
@@ -388,16 +400,8 @@ impl PlatformOverlay for Win32Overlay {
         self.visible = visible;
         unsafe {
             let _ = ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            if visible {
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                );
+            if visible && self.state.tracked_hwnd != 0 {
+                place_above_tracked(self.hwnd, HWND(self.state.tracked_hwnd as *mut c_void));
             }
         }
     }
@@ -465,12 +469,33 @@ impl PlatformOverlay for Win32Overlay {
                 break;
             }
             unsafe {
-                // Sleeps at 0% CPU and wakes instantly on WinEvents (window move) or mouse input!
                 MsgWaitForMultipleObjects(None, false, remaining_ms, QS_ALLINPUT);
             }
             self.pump_messages();
         }
     }
+}
+
+/// Places `overlay` immediately above `tracked` in Z-order without becoming global topmost
+/// and without interfering with taskbar window activation.
+unsafe fn place_above_tracked(overlay: HWND, tracked: HWND) {
+    if tracked.is_invalid() || overlay.is_invalid() {
+        return;
+    }
+    let prev = GetWindow(tracked, GW_HWNDPREV).unwrap_or_default();
+    if prev == overlay {
+        return;
+    }
+    let insert_after = if prev.is_invalid() { HWND_TOP } else { prev };
+    let _ = SetWindowPos(
+        overlay,
+        insert_after,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER,
+    );
 }
 
 unsafe fn visible_frame_rect(hwnd: HWND) -> Option<RECT> {
@@ -518,12 +543,12 @@ unsafe extern "system" fn win_event_proc(
             let overlay_hwnd = HWND(overlay_raw as *mut c_void);
             let _ = SetWindowPos(
                 overlay_hwnd,
-                HWND_TOPMOST,
+                HWND::default(),
                 ox,
                 oy,
                 0,
                 0,
-                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER,
             );
         }
     }
