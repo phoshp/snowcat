@@ -9,7 +9,7 @@ Supports **Windows (Win32)** and **Linux (X11 / XWayland)**.
 - Tracks the active window at 60 FPS (auto-hides on fullscreen apps and popups; sits along the titlebar bottom when maximized or near the top of the screen)
 - Click-through overlay; only the cat and open menu capture mouse input
 - Left-click to pet, double-click for a happy burst, drag-and-drop onto another window, right-click for menu
-- System tray icon, Start at Login (enabled by default), and persistent `config.toml` (5 cat palettes)
+- System tray icon, Start at Login (enabled by default), and persistent `config.toml` (4 cat palettes)
 
 ## Build & Run
 

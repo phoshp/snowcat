@@ -142,7 +142,7 @@ fn decode_png(bytes: &[u8]) -> SpriteFrame {
 /// Applies optional fur-color recoloring for the 5 selectable cat palettes while preserving
 /// outlines, pink ears, white chest/paws, and eyes.
 #[inline]
-pub fn recolor_pixel(p: Rgba, palette: CatPalette, x: usize, y: usize) -> Rgba {
+pub fn recolor_pixel(p: Rgba, palette: CatPalette, _x: usize, _y: usize) -> Rgba {
     if p.3 == 0 || palette == CatPalette::OrangeTabby {
         return p;
     }
@@ -169,18 +169,6 @@ pub fn recolor_pixel(p: Rgba, palette: CatPalette, x: usize, y: usize) -> Rgba {
         CatPalette::Tuxedo => {
             let v = (lum * 38 / 100).clamp(26, 94) as u8;
             Rgba(v, v, v.saturating_add(10), p.3)
-        }
-        CatPalette::Calico => {
-            let patch = ((x / 9) + (y / 8) * 3) % 5;
-            if patch == 0 || patch == 3 {
-                let v = (182 + lum * 28 / 100).clamp(205, 252) as u8;
-                Rgba(v, v.saturating_sub(2), v.saturating_sub(6), p.3)
-            } else if patch == 2 {
-                let v = (lum * 42 / 100).clamp(32, 96) as u8;
-                Rgba(v.saturating_add(6), v, v.saturating_sub(4), p.3)
-            } else {
-                p
-            }
         }
     }
 }

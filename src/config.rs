@@ -10,16 +10,14 @@ pub enum CatPalette {
     Black,
     White,
     Tuxedo,
-    Calico,
 }
 
 impl CatPalette {
-    pub const ALL: [CatPalette; 5] = [
+    pub const ALL: [CatPalette; 4] = [
         CatPalette::OrangeTabby,
         CatPalette::Black,
         CatPalette::White,
         CatPalette::Tuxedo,
-        CatPalette::Calico,
     ];
 
     pub fn label(self) -> &'static str {
@@ -28,7 +26,6 @@ impl CatPalette {
             CatPalette::Black => "Black",
             CatPalette::White => "White",
             CatPalette::Tuxedo => "Tuxedo",
-            CatPalette::Calico => "Calico",
         }
     }
 
