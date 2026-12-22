@@ -1,8 +1,10 @@
 use crate::menu::Rect;
 use crate::platform::{OverlayEvent, PlatformOverlay, WindowInfo};
 use crate::renderer::FrameBuffer;
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::time::{Duration, Instant};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -15,6 +17,7 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -22,17 +25,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowLongW, GetWindowRect, IsIconic,
-    IsWindowVisible, IsZoomed, PeekMessageW, RegisterClassW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
-    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA, GW_OWNER, HTCLIENT,
-    HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+    IsWindowVisible, IsZoomed, MsgWaitForMultipleObjects, PeekMessageW, RegisterClassW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+    UpdateLayeredWindow, WindowFromPoint, EVENT_OBJECT_LOCATIONCHANGE, GA_ROOT, GWL_EXSTYLE,
+    GWL_STYLE, GWLP_USERDATA, GW_OWNER, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, MSG, OBJID_WINDOW,
+    PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+    SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WNDCLASSW, WS_CAPTION,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 
 const MIN_WINDOW_WIDTH: i32 = 320;
 const MIN_WINDOW_HEIGHT: i32 = 200;
+
+thread_local! {
+    static HOOK_STATE_PTR: Cell<*mut SharedState> = const { Cell::new(std::ptr::null_mut()) };
+    static HOOK_OVERLAY_HWND: Cell<isize> = const { Cell::new(0) };
+}
 
 struct SharedState {
     interactive_rects: Vec<Rect>,
@@ -40,11 +49,15 @@ struct SharedState {
     win_x: i32,
     win_y: i32,
     dragging: bool,
+    tracked_hwnd: isize,
+    offset_x: i32,
+    offset_y: i32,
 }
 
 pub struct Win32Overlay {
     hwnd: HWND,
     state: Box<SharedState>,
+    win_event_hook: HWINEVENTHOOK,
     visible: bool,
     width: u32,
     height: u32,
@@ -58,8 +71,6 @@ pub struct Win32Overlay {
 impl Win32Overlay {
     pub fn new() -> Result<Self, String> {
         unsafe {
-            // Critical: ensure DwmGetWindowAttribute, GetWindowRect, SetWindowPos, and
-            // UpdateLayeredWindow all use identical physical pixel coordinates on scaled displays.
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
             let hinstance = GetModuleHandleW(None)
@@ -80,6 +91,9 @@ impl Win32Overlay {
                 win_x: 0,
                 win_y: 0,
                 dragging: false,
+                tracked_hwnd: 0,
+                offset_x: 0,
+                offset_y: 0,
             });
 
             let hwnd = CreateWindowExW(
@@ -101,6 +115,20 @@ impl Win32Overlay {
             let state_ptr: *mut SharedState = &mut *state;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
 
+            HOOK_STATE_PTR.with(|c| c.set(state_ptr));
+            HOOK_OVERLAY_HWND.with(|c| c.set(hwnd.0 as isize));
+
+            // Event-driven window move tracking with zero polling overhead!
+            let win_event_hook = SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                None,
+                Some(win_event_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+
             let screen_dc = GetDC(None);
             let mem_dc = CreateCompatibleDC(screen_dc);
             ReleaseDC(None, screen_dc);
@@ -108,6 +136,7 @@ impl Win32Overlay {
             Ok(Self {
                 hwnd,
                 state,
+                win_event_hook,
                 visible: false,
                 width: 200,
                 height: 100,
@@ -163,7 +192,6 @@ impl Win32Overlay {
                 return None;
             }
 
-            // Skip cloaked (invisible UWP / other virtual desktop) windows
             let mut cloaked: u32 = 0;
             if DwmGetWindowAttribute(
                 hwnd,
@@ -177,14 +205,12 @@ impl Win32Overlay {
                 return None;
             }
 
-            // Skip owned popups / modal dialogs / floating palettes
             if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
                 if !owner.is_invalid() {
                     return None;
                 }
             }
 
-            // Skip tool windows, non-activating popups, and pure popup menus
             let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             if (ex_style & WS_EX_TOOLWINDOW.0) != 0 || (ex_style & WS_EX_NOACTIVATE.0) != 0 {
                 return None;
@@ -197,7 +223,6 @@ impl Win32Overlay {
                 return None;
             }
 
-            // Skip desktop / taskbar / shell / system popup classes
             let mut class_buf = [0u16; 96];
             let len = GetClassNameW(hwnd, &mut class_buf);
             if len > 0 {
@@ -221,18 +246,7 @@ impl Win32Overlay {
                 }
             }
 
-            let mut rect = RECT::default();
-            let dwm_ok = DwmGetWindowAttribute(
-                hwnd,
-                DWMWA_EXTENDED_FRAME_BOUNDS,
-                &mut rect as *mut RECT as *mut c_void,
-                size_of::<RECT>() as u32,
-            )
-            .is_ok();
-            if !dwm_ok && GetWindowRect(hwnd, &mut rect).is_err() {
-                return None;
-            }
-
+            let rect = visible_frame_rect(hwnd)?;
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
             if width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT {
@@ -241,7 +255,6 @@ impl Win32Overlay {
 
             let is_zoomed = IsZoomed(hwnd).as_bool();
 
-            // Monitor bounds for fullscreen & top-of-screen clearance
             let mut is_fullscreen = false;
             let mut monitor_top = 0i32;
             let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -274,11 +287,29 @@ impl Win32Overlay {
             })
         }
     }
+
+    fn pump_messages(&mut self) {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    self.state.events.push(OverlayEvent::Quit);
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
 }
 
 impl Drop for Win32Overlay {
     fn drop(&mut self) {
         unsafe {
+            if !self.win_event_hook.is_invalid() {
+                let _ = UnhookWinEvent(self.win_event_hook);
+            }
+            HOOK_STATE_PTR.with(|c| c.set(std::ptr::null_mut()));
+            HOOK_OVERLAY_HWND.with(|c| c.set(0));
             if !self.dib_bitmap.is_invalid() {
                 let _ = DeleteObject(self.dib_bitmap);
             }
@@ -319,6 +350,12 @@ impl PlatformOverlay for Win32Overlay {
             let hwnd = HWND(id as usize as *mut c_void);
             let _ = SetForegroundWindow(hwnd);
         }
+    }
+
+    fn set_tracked_window(&mut self, id: Option<u64>, offset_x: i32, offset_y: i32) {
+        self.state.tracked_hwnd = id.map(|v| v as usize as isize).unwrap_or(0);
+        self.state.offset_x = offset_x;
+        self.state.offset_y = offset_y;
     }
 
     fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32) {
@@ -412,17 +449,83 @@ impl PlatformOverlay for Win32Overlay {
     }
 
     fn poll_events(&mut self) -> Vec<OverlayEvent> {
-        unsafe {
-            let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_QUIT {
-                    self.state.events.push(OverlayEvent::Quit);
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+        self.pump_messages();
         std::mem::take(&mut self.state.events)
+    }
+
+    fn wait_for_events(&mut self, max_wait: Duration) {
+        let deadline = Instant::now() + max_wait;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining_ms = (deadline - now).as_millis().min(u32::MAX as u128) as u32;
+            if remaining_ms == 0 {
+                break;
+            }
+            unsafe {
+                // Sleeps at 0% CPU and wakes instantly on WinEvents (window move) or mouse input!
+                MsgWaitForMultipleObjects(None, false, remaining_ms, QS_ALLINPUT);
+            }
+            self.pump_messages();
+        }
+    }
+}
+
+unsafe fn visible_frame_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    let dwm_ok = DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_EXTENDED_FRAME_BOUNDS,
+        &mut rect as *mut RECT as *mut c_void,
+        size_of::<RECT>() as u32,
+    )
+    .is_ok();
+    if !dwm_ok && GetWindowRect(hwnd, &mut rect).is_err() {
+        return None;
+    }
+    Some(rect)
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if event != EVENT_OBJECT_LOCATIONCHANGE || id_object != OBJID_WINDOW.0 || id_child != 0 {
+        return;
+    }
+    let ptr = HOOK_STATE_PTR.with(|c| c.get());
+    let overlay_raw = HOOK_OVERLAY_HWND.with(|c| c.get());
+    if ptr.is_null() || overlay_raw == 0 {
+        return;
+    }
+    let state = &mut *ptr;
+    if state.dragging || state.tracked_hwnd == 0 || hwnd.0 as isize != state.tracked_hwnd {
+        return;
+    }
+    if let Some(rect) = visible_frame_rect(hwnd) {
+        let ox = rect.left + state.offset_x;
+        let oy = rect.top + state.offset_y;
+        if state.win_x != ox || state.win_y != oy {
+            state.win_x = ox;
+            state.win_y = oy;
+            let overlay_hwnd = HWND(overlay_raw as *mut c_void);
+            let _ = SetWindowPos(
+                overlay_hwnd,
+                HWND_TOPMOST,
+                ox,
+                oy,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+            );
+        }
     }
 }
 

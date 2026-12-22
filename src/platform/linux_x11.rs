@@ -1,15 +1,29 @@
 use crate::menu::Rect;
 use crate::platform::{OverlayEvent, PlatformOverlay, WindowInfo};
 use crate::renderer::FrameBuffer;
+use std::os::fd::AsRawFd;
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::shape::{self, ConnectionExt as ShapeExt};
 use x11rb::protocol::xproto::{
-    self, Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ColormapAlloc, ConfigureWindowAux,
-    ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, ImageFormat, MapState, Rectangle,
-    StackMode, VisualClass, Window, WindowClass,
+    self, Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageData, ClientMessageEvent,
+    ColormapAlloc, ConfigureWindowAux, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask,
+    ImageFormat, MapState, Rectangle, StackMode, VisualClass, Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+const POLLIN: i16 = 0x0001;
+
+extern "C" {
+    fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+}
 
 const MIN_WINDOW_WIDTH: i32 = 320;
 const MIN_WINDOW_HEIGHT: i32 = 200;
@@ -86,6 +100,11 @@ pub struct X11Overlay {
     width: u32,
     height: u32,
     last_rects: Vec<Rect>,
+    tracked_win: Option<Window>,
+    tracked_parent: Option<Window>,
+    offset_x: i32,
+    offset_y: i32,
+    pending_events: Vec<OverlayEvent>,
 }
 
 impl X11Overlay {
@@ -166,6 +185,11 @@ impl X11Overlay {
             width: 200,
             height: 100,
             last_rects: Vec::new(),
+            tracked_win: None,
+            tracked_parent: None,
+            offset_x: 0,
+            offset_y: 0,
+            pending_events: Vec::new(),
         })
     }
 
@@ -322,6 +346,49 @@ impl PlatformOverlay for X11Overlay {
         let _ = self.conn.flush();
     }
 
+    fn set_tracked_window(&mut self, id: Option<u64>, offset_x: i32, offset_y: i32) {
+        self.offset_x = offset_x;
+        self.offset_y = offset_y;
+        let next = id.map(|v| v as Window);
+        if self.tracked_win == next {
+            return;
+        }
+        // Unsubscribe from previous tracked window / WM frame
+        if let Some(old) = self.tracked_win.take() {
+            let _ = self.conn.change_window_attributes(
+                old,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT),
+            );
+        }
+        if let Some(old_p) = self.tracked_parent.take() {
+            let _ = self.conn.change_window_attributes(
+                old_p,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT),
+            );
+        }
+        if let Some(w) = next {
+            self.tracked_win = Some(w);
+            let _ = self.conn.change_window_attributes(
+                w,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+            );
+            // Also watch reparenting WM frame if present
+            if let Ok(cookie) = self.conn.query_tree(w) {
+                if let Ok(tree) = cookie.reply() {
+                    if tree.parent != 0 && tree.parent != self.root {
+                        self.tracked_parent = Some(tree.parent);
+                        let _ = self.conn.change_window_attributes(
+                            tree.parent,
+                            &ChangeWindowAttributesAux::new()
+                                .event_mask(EventMask::STRUCTURE_NOTIFY),
+                        );
+                    }
+                }
+            }
+            let _ = self.conn.flush();
+        }
+    }
+
     fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
@@ -418,11 +485,48 @@ impl PlatformOverlay for X11Overlay {
     }
 
     fn poll_events(&mut self) -> Vec<OverlayEvent> {
-        let mut events = Vec::new();
+        self.drain_x11_events();
+        std::mem::take(&mut self.pending_events)
+    }
+
+    fn wait_for_events(&mut self, max_wait: Duration) {
+        let deadline = Instant::now() + max_wait;
+        let fd = self.conn.stream().as_raw_fd();
+        loop {
+            self.drain_x11_events();
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining_ms = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
+            if remaining_ms <= 0 {
+                break;
+            }
+            let mut pfd = PollFd {
+                fd,
+                events: POLLIN,
+                revents: 0,
+            };
+            unsafe {
+                poll(&mut pfd, 1, remaining_ms);
+            }
+        }
+    }
+}
+
+impl X11Overlay {
+    fn drain_x11_events(&mut self) {
+        let mut moved = false;
         while let Ok(Some(ev)) = self.conn.poll_for_event() {
             match ev {
+                Event::ConfigureNotify(c) => {
+                    if self.tracked_win == Some(c.window) || self.tracked_parent == Some(c.window)
+                    {
+                        moved = true;
+                    }
+                }
                 Event::MotionNotify(m) => {
-                    events.push(OverlayEvent::MouseMove {
+                    self.pending_events.push(OverlayEvent::MouseMove {
                         local_x: m.event_x as i32,
                         local_y: m.event_y as i32,
                         global_x: m.root_x as i32,
@@ -430,13 +534,13 @@ impl PlatformOverlay for X11Overlay {
                     });
                 }
                 Event::ButtonPress(b) => match b.detail {
-                    1 => events.push(OverlayEvent::LeftDown {
+                    1 => self.pending_events.push(OverlayEvent::LeftDown {
                         local_x: b.event_x as i32,
                         local_y: b.event_y as i32,
                         global_x: b.root_x as i32,
                         global_y: b.root_y as i32,
                     }),
-                    3 => events.push(OverlayEvent::RightDown {
+                    3 => self.pending_events.push(OverlayEvent::RightDown {
                         local_x: b.event_x as i32,
                         local_y: b.event_y as i32,
                     }),
@@ -444,7 +548,7 @@ impl PlatformOverlay for X11Overlay {
                 },
                 Event::ButtonRelease(b) => {
                     if b.detail == 1 {
-                        events.push(OverlayEvent::LeftUp {
+                        self.pending_events.push(OverlayEvent::LeftUp {
                             local_x: b.event_x as i32,
                             local_y: b.event_y as i32,
                             global_x: b.root_x as i32,
@@ -455,7 +559,15 @@ impl PlatformOverlay for X11Overlay {
                 _ => {}
             }
         }
-        events
+        if moved {
+            if let Some(w) = self.tracked_win {
+                if let Some(info) = self.inspect_window(w) {
+                    let ox = info.x + self.offset_x;
+                    let oy = info.y + self.offset_y;
+                    self.set_geometry(ox, oy, self.width, self.height);
+                }
+            }
+        }
     }
 }
 

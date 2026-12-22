@@ -52,11 +52,17 @@ pub trait PlatformOverlay {
     fn window_by_id(&mut self, id: u64) -> Option<WindowInfo>;
     fn window_at_point(&mut self, global_x: i32, global_y: i32) -> Option<WindowInfo>;
     fn focus_window(&mut self, id: u64);
+    /// Registers the currently tracked window and overlay offset (overlay_pos = win_pos + offset)
+    /// so OS move events (`EVENT_OBJECT_LOCATIONCHANGE` / `ConfigureNotify`) snap the overlay immediately.
+    fn set_tracked_window(&mut self, id: Option<u64>, offset_x: i32, offset_y: i32);
     fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32);
     fn set_visible(&mut self, visible: bool);
     fn set_interactive_rects(&mut self, rects: &[Rect]);
     fn present(&mut self, fb: &FrameBuffer);
     fn poll_events(&mut self) -> Vec<OverlayEvent>;
+    /// Sleeps efficiently until OS events arrive (moving the overlay immediately if the tracked
+    /// window moved) or `max_wait` elapses.
+    fn wait_for_events(&mut self, max_wait: std::time::Duration);
 }
 
 pub fn create_overlay() -> Result<Box<dyn PlatformOverlay>, String> {
