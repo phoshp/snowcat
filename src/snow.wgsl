@@ -108,37 +108,60 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // 2. Frosted snowbank with subsurface ice-blue shading & subtle sparkles
-    if (inside_window_x && snow_h > 0.4 && px.y <= u.surface_y + 1.0 && px.y >= snow_top_y - 2.0) {
-        let dist_below_top = px.y - snow_top_y;
-        let edge_taper = smoothstep(0.0, 4.0, px.x - u.win_bounds.x)
-            * smoothstep(0.0, 4.0, u.win_bounds.y - px.x);
+    // 2. Frosted snowbank with scalloped overhang draping over the window top edge & subtle sparkles
+    if (inside_window_x && snow_h > 0.4) {
+        let wave = 0.5 + 0.5 * sin(px.x * 0.19 + sin(px.x * 0.065) * 2.2);
+        let drip = 0.5 + 0.5 * sin(px.x * 0.48 + 1.3);
+        let overhang = clamp(snow_h / 9.0, 0.0, 1.0) * (1.8 + wave * 3.0 + pow(drip, 3.0) * 2.8);
+        let snow_bottom_y = u.surface_y + overhang;
 
-        if (dist_below_top < 0.0) {
-            let halo = smoothstep(-2.0, 0.0, dist_below_top) * 0.16 * edge_taper;
-            let halo_col = vec3<f32>(0.84, 0.94, 1.0);
-            color = over_premul(vec4<f32>(halo_col * halo, halo), color);
-        } else if (px.y <= u.surface_y) {
-            let depth_ratio = clamp(dist_below_top / max(snow_h, 1.0), 0.0, 1.0);
-            let top_crust = vec3<f32>(0.99, 0.996, 1.0);
-            let mid_ice = vec3<f32>(0.88, 0.94, 0.99);
-            let deep_shadow = vec3<f32>(0.72, 0.83, 0.94);
+        if (px.y <= snow_bottom_y + 1.5 && px.y >= snow_top_y - 2.0) {
+            let dist_below_top = px.y - snow_top_y;
+            let edge_taper = smoothstep(0.0, 4.0, px.x - u.win_bounds.x)
+                * smoothstep(0.0, 4.0, u.win_bounds.y - px.x);
 
-            var snow_rgb = mix(top_crust, mid_ice, smoothstep(0.05, 0.45, depth_ratio));
-            snow_rgb = mix(snow_rgb, deep_shadow, smoothstep(0.45, 1.0, depth_ratio));
+            if (dist_below_top < 0.0) {
+                let halo = smoothstep(-2.0, 0.0, dist_below_top) * 0.16 * edge_taper;
+                let halo_col = vec3<f32>(0.84, 0.94, 1.0);
+                color = over_premul(vec4<f32>(halo_col * halo, halo), color);
+            } else if (px.y <= snow_bottom_y + 1.2) {
+                let total_h = max(snow_h + overhang, 1.0);
+                let depth_ratio = clamp(dist_below_top / total_h, 0.0, 1.0);
+                let top_crust = vec3<f32>(0.99, 0.996, 1.0);
+                let mid_ice = vec3<f32>(0.89, 0.95, 0.995);
+                let overhang_ice = vec3<f32>(0.74, 0.85, 0.96);
 
-            let rim = 1.0 - smoothstep(0.0, 1.8, dist_below_top);
-            snow_rgb += vec3<f32>(0.07, 0.08, 0.09) * rim;
+                var snow_rgb = mix(top_crust, mid_ice, smoothstep(0.05, 0.52, depth_ratio));
+                snow_rgb = mix(snow_rgb, overhang_ice, smoothstep(0.52, 1.0, depth_ratio));
 
-            let sparkle_cell = floor(px / max(u.scale * 2.0, 2.0));
-            let sh = hash21(sparkle_cell + 51.2);
-            if (sh > 0.94) {
-                let tw = pow(max(0.0, sin(u.time * 5.0 + sh * 80.0)), 6.0);
-                snow_rgb += vec3<f32>(0.35, 0.45, 0.55) * tw;
+                // Soft lip shading where snow drapes over the window edge
+                if (px.y > u.surface_y) {
+                    let drop_t = clamp((px.y - u.surface_y) / max(overhang, 0.5), 0.0, 1.0);
+                    snow_rgb = mix(snow_rgb, vec3<f32>(0.78, 0.89, 0.98), drop_t * 0.45);
+                }
+
+                let rim = 1.0 - smoothstep(0.0, 1.8, dist_below_top);
+                snow_rgb += vec3<f32>(0.07, 0.08, 0.09) * rim;
+
+                let sparkle_cell = floor(px / max(u.scale * 2.0, 2.0));
+                let sh = hash21(sparkle_cell + 51.2);
+                if (sh > 0.94 && px.y <= u.surface_y + 1.0) {
+                    let tw = pow(max(0.0, sin(u.time * 5.0 + sh * 80.0)), 6.0);
+                    snow_rgb += vec3<f32>(0.35, 0.45, 0.55) * tw;
+                }
+
+                // Softly anti-aliased bottom edge of the overhanging snow drape
+                let bottom_aa = 1.0 - smoothstep(snow_bottom_y - 0.8, snow_bottom_y + 0.6, px.y);
+                let top_aa = smoothstep(0.0, 1.0, dist_below_top + 0.7);
+                let alpha = top_aa * bottom_aa * 0.96 * edge_taper;
+                if (alpha > 0.005) {
+                    color = over_premul(vec4<f32>(snow_rgb * alpha, alpha), color);
+                } else if (px.y > snow_bottom_y && px.y <= snow_bottom_y + 1.2) {
+                    // Subtle soft drop shadow right beneath the overhanging snow lip
+                    let sh_a = (1.0 - smoothstep(snow_bottom_y, snow_bottom_y + 1.2, px.y)) * 0.22 * edge_taper;
+                    color = over_premul(vec4<f32>(0.18 * sh_a, 0.26 * sh_a, 0.38 * sh_a, sh_a), color);
+                }
             }
-
-            let alpha = smoothstep(0.0, 1.0, dist_below_top + 0.7) * 0.96 * edge_taper;
-            color = over_premul(vec4<f32>(snow_rgb * alpha, alpha), color);
         }
     }
 

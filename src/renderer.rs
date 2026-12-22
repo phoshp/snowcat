@@ -263,6 +263,17 @@ pub fn render_scene(
             };
             fb.blend_pixel(lx, ly, color);
         }
+        let x_f = lx as f32;
+        let wave = 0.5 + 0.5 * (x_f * 0.19 + (x_f * 0.065).sin() * 2.2).sin();
+        let overhang = ((h_f / 9.0).clamp(0.0, 1.0) * (1.5 + wave * 3.5)).round() as i32;
+        for dy in 0..overhang {
+            let color = if dy == overhang - 1 {
+                snow_base
+            } else {
+                snow_mid
+            };
+            fb.blend_pixel(lx, surface_y + dy, color);
+        }
     }
 
     for p in &sim.falling_snow {

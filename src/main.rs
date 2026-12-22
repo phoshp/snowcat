@@ -282,13 +282,32 @@ fn main() {
         }
 
         // 4. Step simulation & render frame
-        if let Some(win) = tracked_win {
+        if let Some(mut win) = tracked_win {
             if !win.is_fullscreen && !cfg.paused {
                 sim.step(dt);
                 if let Some(ref mut gpu_ren) = gpu {
                     gpu_ren.render(&mut fb, &sim, &cfg, &context_menu);
                 } else {
                     render_scene(&mut fb, &sim, &cfg, &context_menu);
+                }
+
+                // Re-sync window position right before present so UpdateLayeredWindow never
+                // stamps the overlay back to a stale pre-GPU-render coordinate!
+                if !is_dragging {
+                    if let Some(fresh) = overlay.window_by_id(win.id) {
+                        if fresh.x != win.x || fresh.y != win.y {
+                            win.x = fresh.x;
+                            win.y = fresh.y;
+                            tracked_win = Some(win);
+                            let ox = win.x - sim.win_left_logical.round() as i32;
+                            let oy = if tracked_inside_top {
+                                win.y
+                            } else {
+                                win.y - sim.surface_y_logical.round() as i32
+                            };
+                            overlay.set_geometry(ox, oy, fb.width, fb.height);
+                        }
+                    }
                 }
 
                 let mut interactive = vec![sim.cat_bounds_px()];
@@ -300,9 +319,33 @@ fn main() {
             }
         }
 
-        let elapsed = frame_start.elapsed();
-        if elapsed < FRAME_TIME {
-            thread::sleep(FRAME_TIME - elapsed);
+        // 5. High-frequency (~500 Hz) inter-frame position lock while waiting for next 60 FPS frame
+        while frame_start.elapsed() < FRAME_TIME {
+            if !is_dragging {
+                if let Some(mut win) = tracked_win {
+                    if !win.is_fullscreen && !cfg.paused {
+                        if let Some(fresh) = overlay.window_by_id(win.id) {
+                            if fresh.x != win.x || fresh.y != win.y {
+                                win.x = fresh.x;
+                                win.y = fresh.y;
+                                tracked_win = Some(win);
+                                let ox = win.x - sim.win_left_logical.round() as i32;
+                                let oy = if tracked_inside_top {
+                                    win.y
+                                } else {
+                                    win.y - sim.surface_y_logical.round() as i32
+                                };
+                                overlay.set_geometry(ox, oy, fb.width, fb.height);
+                            }
+                        }
+                    }
+                }
+            }
+            let remaining = FRAME_TIME.saturating_sub(frame_start.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(2)));
         }
     }
 }
