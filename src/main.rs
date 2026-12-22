@@ -23,9 +23,8 @@ const FRAME_TIME: Duration = Duration::from_millis(16); // ~60 FPS
 const DOUBLE_CLICK_MS: u128 = 360;
 const DRAG_THRESHOLD_PX: i32 = 5;
 
-fn compute_inside_top(win: WindowInfo, scale: u32) -> bool {
-    let needed_top_px = simulation::TOP_HEIGHT_LOGICAL * (scale.max(1) as i32);
-    win.is_maximized || (win.y - win.monitor_top) < needed_top_px
+fn compute_inside_top(win: WindowInfo) -> bool {
+    win.is_maximized || (win.y - win.monitor_top) < simulation::TOP_HEIGHT_LOGICAL
 }
 
 fn main() {
@@ -34,14 +33,14 @@ fn main() {
     let mut overlay = match create_overlay() {
         Ok(o) => o,
         Err(err) => {
-            eprintln!("SnowCat baslatilamadi: {err}");
+            eprintln!("Failed to start SnowCat: {err}");
             return;
         }
     };
 
     let mut gpu = GpuRenderer::new();
-    let mut sim = Simulation::new(600, cfg.scale, false);
-    let mut fb = FrameBuffer::new(600, 140);
+    let mut sim = Simulation::new(600, false);
+    let mut fb = FrameBuffer::new(600, 110);
     let mut context_menu = ContextMenu::default();
 
     let mut tracked_win: Option<WindowInfo> = None;
@@ -95,7 +94,7 @@ fn main() {
                             sim.begin_drag();
                         }
                         if is_dragging {
-                            sim.update_drag_local(local_x, local_y, cfg.scale);
+                            sim.update_drag_local(local_x, local_y);
                         }
                     }
                 }
@@ -110,7 +109,7 @@ fn main() {
                         }
                         continue;
                     }
-                    if sim.cat_bounds_px(cfg.scale).contains(local_x, local_y) {
+                    if sim.cat_bounds_px().contains(local_x, local_y) {
                         mouse_down = true;
                         is_dragging = false;
                         down_local_x = local_x;
@@ -131,10 +130,10 @@ fn main() {
                             if switched {
                                 overlay.focus_window(drop_win.id);
                                 pinned_win_id = Some(drop_win.id);
-                                let inside = compute_inside_top(drop_win, cfg.scale);
+                                let inside = compute_inside_top(drop_win);
                                 tracked_win = Some(drop_win);
                                 tracked_inside_top = inside;
-                                sim.resize_for_window(drop_win.width, cfg.scale, inside, true);
+                                sim.resize_for_window(drop_win.width, inside, true);
                             } else {
                                 sim.end_drag();
                             }
@@ -148,10 +147,7 @@ fn main() {
                             .unwrap_or(false);
                         if is_double {
                             last_click_time = None;
-                            cfg.santa_hat = !cfg.santa_hat;
-                            cfg.save();
-                            tray.sync_config(&cfg);
-                            sim.trigger_new_year_surprise();
+                            sim.trigger_happy_burst();
                         } else {
                             last_click_time = Some(now);
                             sim.pet_cat();
@@ -175,7 +171,7 @@ fn main() {
             break;
         }
 
-        // 3. Poll active window geometry every frame (60 Hz) so overlay moves with zero lag
+        // 3. Poll active window geometry every frame (60 Hz)
         if !is_dragging {
             let active = overlay.active_window();
             let next_win = if let Some(pin_id) = pinned_win_id {
@@ -194,7 +190,7 @@ fn main() {
 
             match next_win {
                 Some(win) if !win.is_fullscreen && !cfg.paused => {
-                    let inside_top = compute_inside_top(win, cfg.scale);
+                    let inside_top = compute_inside_top(win);
                     let changed_window = tracked_win.map(|w| w.id) != Some(win.id);
                     let changed_geom = tracked_win != Some(win) || tracked_inside_top != inside_top;
                     tracked_win = Some(win);
@@ -202,19 +198,18 @@ fn main() {
 
                     if changed_window {
                         context_menu.close();
-                        sim.resize_for_window(win.width, cfg.scale, inside_top, true);
+                        sim.resize_for_window(win.width, inside_top, true);
                     } else if changed_geom {
-                        sim.resize_for_window(win.width, cfg.scale, inside_top, false);
+                        sim.resize_for_window(win.width, inside_top, false);
                     }
 
-                    let s = cfg.scale.max(1) as i32;
-                    let overlay_w = (sim.overlay_w_logical as u32) * (s as u32);
-                    let overlay_h = (sim.overlay_h_logical as u32) * (s as u32);
-                    let ox = win.x - (sim.win_left_logical.round() as i32) * s;
+                    let overlay_w = sim.overlay_w_logical as u32;
+                    let overlay_h = sim.overlay_h_logical as u32;
+                    let ox = win.x - sim.win_left_logical.round() as i32;
                     let oy = if inside_top {
                         win.y
                     } else {
-                        win.y - (sim.surface_y_logical.round() as i32) * s
+                        win.y - sim.surface_y_logical.round() as i32
                     };
 
                     overlay.set_geometry(ox, oy, overlay_w, overlay_h);
@@ -230,31 +225,14 @@ fn main() {
         // 4. Step simulation & render frame
         if let Some(win) = tracked_win {
             if !win.is_fullscreen && !cfg.paused {
-                let inside_top = tracked_inside_top;
-                let expected_w = (sim.overlay_w_logical as u32) * cfg.scale.max(1);
-                let expected_h = (sim.overlay_h_logical as u32) * cfg.scale.max(1);
-                if fb.width != expected_w || fb.height != expected_h {
-                    sim.resize_for_window(win.width, cfg.scale, inside_top, false);
-                    let s = cfg.scale.max(1) as i32;
-                    let ow = (sim.overlay_w_logical as u32) * (s as u32);
-                    let oh = (sim.overlay_h_logical as u32) * (s as u32);
-                    let ox = win.x - (sim.win_left_logical.round() as i32) * s;
-                    let oy = if inside_top {
-                        win.y
-                    } else {
-                        win.y - (sim.surface_y_logical.round() as i32) * s
-                    };
-                    overlay.set_geometry(ox, oy, ow, oh);
-                }
-
-                sim.step(dt, &cfg);
+                sim.step(dt);
                 if let Some(ref mut gpu_ren) = gpu {
                     gpu_ren.render(&mut fb, &sim, &cfg, &context_menu);
                 } else {
                     render_scene(&mut fb, &sim, &cfg, &context_menu);
                 }
 
-                let mut interactive = vec![sim.cat_bounds_px(cfg.scale)];
+                let mut interactive = vec![sim.cat_bounds_px()];
                 if let Some(m) = context_menu.bounds() {
                     interactive.push(m);
                 }
@@ -280,16 +258,8 @@ fn apply_menu_action(
     match action {
         MenuAction::CyclePalette => cfg.palette = cfg.palette.next(),
         MenuAction::SetPalette(p) => cfg.palette = p,
-        MenuAction::CycleSnowIntensity => cfg.snow_intensity = cfg.snow_intensity.next(),
-        MenuAction::SetSnowIntensity(s) => cfg.snow_intensity = s,
-        MenuAction::CycleScale => cfg.scale = (cfg.scale % 3) + 1,
-        MenuAction::SetScale(s) => cfg.scale = s.clamp(1, 3),
-        MenuAction::ToggleSantaHat => {
-            cfg.santa_hat = !cfg.santa_hat;
-            sim.trigger_new_year_surprise();
-        }
-        MenuAction::TogglePause => cfg.paused = !cfg.paused,
         MenuAction::ClearSnowNow => sim.clear_snow(),
+        MenuAction::TogglePause => cfg.paused = !cfg.paused,
         MenuAction::Quit => return true,
     }
     cfg.save();

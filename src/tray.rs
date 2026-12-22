@@ -51,8 +51,8 @@ impl TrayHandle {
 #[cfg(target_os = "linux")]
 mod linux_tray {
     use super::*;
-    use crate::config::{CatPalette, SnowIntensity};
-    use crate::sprites::{cat_frame, recolor_pixel, CatPose};
+    use crate::config::CatPalette;
+    use crate::sprites::{app_icon, recolor_pixel};
     use ksni::blocking::TrayMethods;
     use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
     use ksni::{Icon, MenuItem, Tray};
@@ -73,12 +73,12 @@ mod linux_tray {
 
         fn icon_pixmap(&self) -> Vec<Icon> {
             let cfg = self.cfg.lock().map(|g| g.clone()).unwrap_or_default();
-            let (frame, _) = cat_frame(CatPose::Sit, 0);
+            let icon = app_icon();
             // ARGB32 network byte order (big-endian: A, R, G, B)
-            let mut data = Vec::with_capacity(frame.width * frame.height * 4);
-            for y in 0..frame.height {
-                for x in 0..frame.width {
-                    let c = recolor_pixel(frame.pixels[y * frame.width + x], cfg.palette, x, y);
+            let mut data = Vec::with_capacity(icon.width * icon.height * 4);
+            for y in 0..icon.height {
+                for x in 0..icon.width {
+                    let c = recolor_pixel(icon.pixels[y * icon.width + x], cfg.palette, x, y);
                     data.push(c.3);
                     data.push(c.0);
                     data.push(c.1);
@@ -86,8 +86,8 @@ mod linux_tray {
                 }
             }
             vec![Icon {
-                width: frame.width as i32,
-                height: frame.height as i32,
+                width: icon.width as i32,
+                height: icon.height as i32,
                 data,
             }]
         }
@@ -98,15 +98,10 @@ mod linux_tray {
                 .iter()
                 .position(|&p| p == cfg.palette)
                 .unwrap_or(0);
-            let snow_idx = SnowIntensity::ALL
-                .iter()
-                .position(|&s| s == cfg.snow_intensity)
-                .unwrap_or(1);
-            let scale_idx = (cfg.scale.clamp(1, 3) - 1) as usize;
 
             vec![
                 MenuItem::SubMenu(SubMenu {
-                    label: "Kedi Rengi".into(),
+                    label: "Cat Color".into(),
                     submenu: vec![MenuItem::RadioGroup(RadioGroup {
                         selected: pal_idx,
                         select: Box::new(|this: &mut Self, idx| {
@@ -124,75 +119,24 @@ mod linux_tray {
                     })],
                     ..Default::default()
                 }),
-                MenuItem::SubMenu(SubMenu {
-                    label: "Kar Yogunlugu".into(),
-                    submenu: vec![MenuItem::RadioGroup(RadioGroup {
-                        selected: snow_idx,
-                        select: Box::new(|this: &mut Self, idx| {
-                            if let Some(&s) = SnowIntensity::ALL.get(idx) {
-                                let _ = this.tx.send(MenuAction::SetSnowIntensity(s));
-                            }
-                        }),
-                        options: SnowIntensity::ALL
-                            .iter()
-                            .map(|s| RadioItem {
-                                label: s.label().into(),
-                                ..Default::default()
-                            })
-                            .collect(),
-                    })],
-                    ..Default::default()
-                }),
-                MenuItem::SubMenu(SubMenu {
-                    label: "Boyut".into(),
-                    submenu: vec![MenuItem::RadioGroup(RadioGroup {
-                        selected: scale_idx,
-                        select: Box::new(|this: &mut Self, idx| {
-                            let _ = this.tx.send(MenuAction::SetScale((idx as u32) + 1));
-                        }),
-                        options: vec![
-                            RadioItem {
-                                label: "1x (Kucuk)".into(),
-                                ..Default::default()
-                            },
-                            RadioItem {
-                                label: "2x (Orta)".into(),
-                                ..Default::default()
-                            },
-                            RadioItem {
-                                label: "3x (Buyuk)".into(),
-                                ..Default::default()
-                            },
-                        ],
-                    })],
-                    ..Default::default()
-                }),
-                MenuItem::Checkmark(CheckmarkItem {
-                    label: "Noel Sapkasi".into(),
-                    checked: cfg.santa_hat,
+                MenuItem::Standard(StandardItem {
+                    label: "Clear Snow".into(),
                     activate: Box::new(|this: &mut Self| {
-                        let _ = this.tx.send(MenuAction::ToggleSantaHat);
+                        let _ = this.tx.send(MenuAction::ClearSnowNow);
                     }),
                     ..Default::default()
                 }),
                 MenuItem::Checkmark(CheckmarkItem {
-                    label: "Duraklat".into(),
+                    label: "Pause".into(),
                     checked: cfg.paused,
                     activate: Box::new(|this: &mut Self| {
                         let _ = this.tx.send(MenuAction::TogglePause);
                     }),
                     ..Default::default()
                 }),
-                MenuItem::Standard(StandardItem {
-                    label: "Kari Simdi Temizle".into(),
-                    activate: Box::new(|this: &mut Self| {
-                        let _ = this.tx.send(MenuAction::ClearSnowNow);
-                    }),
-                    ..Default::default()
-                }),
                 MenuItem::Separator,
                 MenuItem::Standard(StandardItem {
-                    label: "Cikis".into(),
+                    label: "Quit".into(),
                     activate: Box::new(|this: &mut Self| {
                         let _ = this.tx.send(MenuAction::Quit);
                     }),
@@ -214,35 +158,91 @@ mod linux_tray {
 #[cfg(target_os = "windows")]
 mod windows_tray {
     use super::*;
+    use crate::sprites::app_icon;
+    use std::ffi::c_void;
     use std::mem::size_of;
     use std::thread;
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        CreateBitmap, CreateDIBSection, DeleteObject, GetDC, ReleaseDC, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
         Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW,
-        RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage,
-        GWLP_USERDATA, HWND_MESSAGE, IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING,
-        MF_UNCHECKED, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP, WM_LBUTTONUP,
-        WM_RBUTTONUP, WNDCLASSW, WINDOW_EX_STYLE, WINDOW_STYLE,
+        AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
+        LoadIconW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu,
+        TranslateMessage, GWLP_USERDATA, HICON, HWND_MESSAGE, ICONINFO, IDI_APPLICATION,
+        MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+        TPM_RETURNCMD, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WINDOW_EX_STYLE,
+        WINDOW_STYLE,
     };
 
     const WM_TRAY: u32 = WM_APP + 1;
     const CMD_PALETTE: usize = 1001;
-    const CMD_SNOW: usize = 1002;
-    const CMD_SCALE: usize = 1003;
-    const CMD_HAT: usize = 1004;
-    const CMD_PAUSE: usize = 1005;
-    const CMD_CLEAR: usize = 1006;
-    const CMD_QUIT: usize = 1007;
+    const CMD_CLEAR: usize = 1002;
+    const CMD_PAUSE: usize = 1003;
+    const CMD_QUIT: usize = 1004;
 
     struct TrayCtx {
         tx: Sender<MenuAction>,
         cfg: Arc<Mutex<AppConfig>>,
+    }
+
+    /// Creates a native 32bpp Win32 HICON from the embedded 32x32 PixelLab SnowCat PNG.
+    unsafe fn create_app_hicon() -> Option<HICON> {
+        let icon = app_icon();
+        let w = icon.width as i32;
+        let h = icon.height as i32;
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let dc = GetDC(None);
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let color_bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok();
+        ReleaseDC(None, dc);
+        let color_bmp = color_bmp?;
+        if bits.is_null() {
+            let _ = DeleteObject(color_bmp);
+            return None;
+        }
+
+        // Write BGRA pixels
+        let dst = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
+        for (i, p) in icon.pixels.iter().enumerate() {
+            dst[i * 4] = p.2;     // B
+            dst[i * 4 + 1] = p.1; // G
+            dst[i * 4 + 2] = p.0; // R
+            dst[i * 4 + 3] = p.3; // A
+        }
+
+        let mask_bmp = CreateBitmap(w, h, 1, 1, None);
+        let ii = ICONINFO {
+            fIcon: BOOL(1),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask_bmp,
+            hbmColor: color_bmp,
+        };
+        let hicon = CreateIconIndirect(&ii).ok();
+        let _ = DeleteObject(color_bmp);
+        let _ = DeleteObject(mask_bmp);
+        hicon
     }
 
     pub fn spawn(tx: Sender<MenuAction>, cfg: Arc<Mutex<AppConfig>>) {
@@ -280,16 +280,20 @@ mod windows_tray {
             let ctx_ptr: *mut TrayCtx = &mut *ctx;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctx_ptr as isize);
 
+            let custom_icon = create_app_hicon();
+            let hicon = custom_icon
+                .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
+
             let mut nid = NOTIFYICONDATAW {
                 cbSize: size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
                 uID: 1,
                 uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
                 uCallbackMessage: WM_TRAY,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+                hIcon: hicon,
                 ..Default::default()
             };
-            let tip: Vec<u16> = "SnowCat - Kar Temizleyen Kedi\0".encode_utf16().collect();
+            let tip: Vec<u16> = "SnowCat\0".encode_utf16().collect();
             let copy_len = tip.len().min(nid.szTip.len());
             nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
 
@@ -302,6 +306,9 @@ mod windows_tray {
             }
 
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+            if let Some(ic) = custom_icon {
+                let _ = DestroyIcon(ic);
+            }
         });
     }
 
@@ -321,30 +328,19 @@ mod windows_tray {
                 let ctx = &*ptr;
                 let cfg = ctx.cfg.lock().map(|g| g.clone()).unwrap_or_default();
                 if let Ok(hmenu) = CreatePopupMenu() {
-                    let s_pal = to_wide(&format!("Kedi Rengi: {}", cfg.palette.label()));
-                    let s_snow = to_wide(&format!("Kar Yogunlugu: {}", cfg.snow_intensity.label()));
-                    let s_scale = to_wide(&format!("Boyut: {}x", cfg.scale));
-                    let s_hat = to_wide("Noel Sapkasi");
-                    let s_pause = to_wide("Duraklat");
-                    let s_clear = to_wide("Kari Simdi Temizle");
-                    let s_quit = to_wide("Cikis");
+                    let s_pal = to_wide(&format!("Cat: {}", cfg.palette.label()));
+                    let s_clear = to_wide("Clear Snow");
+                    let s_pause = to_wide("Pause");
+                    let s_quit = to_wide("Quit");
 
                     let _ = AppendMenuW(hmenu, MF_STRING, CMD_PALETTE, PCWSTR(s_pal.as_ptr()));
-                    let _ = AppendMenuW(hmenu, MF_STRING, CMD_SNOW, PCWSTR(s_snow.as_ptr()));
-                    let _ = AppendMenuW(hmenu, MF_STRING, CMD_SCALE, PCWSTR(s_scale.as_ptr()));
-                    let _ = AppendMenuW(
-                        hmenu,
-                        MF_STRING | if cfg.santa_hat { MF_CHECKED } else { MF_UNCHECKED },
-                        CMD_HAT,
-                        PCWSTR(s_hat.as_ptr()),
-                    );
+                    let _ = AppendMenuW(hmenu, MF_STRING, CMD_CLEAR, PCWSTR(s_clear.as_ptr()));
                     let _ = AppendMenuW(
                         hmenu,
                         MF_STRING | if cfg.paused { MF_CHECKED } else { MF_UNCHECKED },
                         CMD_PAUSE,
                         PCWSTR(s_pause.as_ptr()),
                     );
-                    let _ = AppendMenuW(hmenu, MF_STRING, CMD_CLEAR, PCWSTR(s_clear.as_ptr()));
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                     let _ = AppendMenuW(hmenu, MF_STRING, CMD_QUIT, PCWSTR(s_quit.as_ptr()));
 
@@ -364,11 +360,8 @@ mod windows_tray {
 
                     let action = match cmd.0 as usize {
                         CMD_PALETTE => Some(MenuAction::CyclePalette),
-                        CMD_SNOW => Some(MenuAction::CycleSnowIntensity),
-                        CMD_SCALE => Some(MenuAction::CycleScale),
-                        CMD_HAT => Some(MenuAction::ToggleSantaHat),
-                        CMD_PAUSE => Some(MenuAction::TogglePause),
                         CMD_CLEAR => Some(MenuAction::ClearSnowNow),
+                        CMD_PAUSE => Some(MenuAction::TogglePause),
                         CMD_QUIT => Some(MenuAction::Quit),
                         _ => None,
                     };

@@ -1,17 +1,12 @@
-use crate::config::{AppConfig, CatPalette, SnowIntensity};
+use crate::config::{AppConfig, CatPalette};
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     CyclePalette,
     SetPalette(CatPalette),
-    CycleSnowIntensity,
-    SetSnowIntensity(SnowIntensity),
-    CycleScale,
-    SetScale(u32),
-    ToggleSantaHat,
-    TogglePause,
     ClearSnowNow,
+    TogglePause,
     Quit,
 }
 
@@ -33,10 +28,12 @@ impl Rect {
 pub struct ContextMenuItem {
     pub label: String,
     pub action: MenuAction,
+    pub swatch: Option<(u8, u8, u8)>,
+    pub danger: bool,
 }
 
-/// In-overlay pixel-art right-click context menu.
-#[derive(Debug, Clone)]
+/// Sleek in-overlay English right-click context menu.
+#[derive(Debug, Clone, Default)]
 pub struct ContextMenu {
     pub open: bool,
     pub anchor_x: i32,
@@ -45,28 +42,16 @@ pub struct ContextMenu {
     pub items: Vec<ContextMenuItem>,
 }
 
-impl Default for ContextMenu {
-    fn default() -> Self {
-        Self {
-            open: false,
-            anchor_x: 0,
-            anchor_y: 0,
-            hovered: None,
-            items: Vec::new(),
-        }
-    }
-}
-
 impl ContextMenu {
-    pub const ITEM_H: i32 = 18;
-    pub const PADDING: i32 = 4;
-    pub const WIDTH: i32 = 168;
+    pub const ITEM_H: i32 = 22;
+    pub const PADDING: i32 = 6;
+    pub const WIDTH: i32 = 166;
 
     pub fn open_at(&mut self, x: i32, y: i32, cfg: &AppConfig, overlay_w: i32, overlay_h: i32) {
         self.rebuild_items(cfg);
         let h = self.height();
-        let clamped_x = x.clamp(2, (overlay_w - Self::WIDTH - 2).max(2));
-        let clamped_y = y.clamp(2, (overlay_h - h - 2).max(2));
+        let clamped_x = x.clamp(4, (overlay_w - Self::WIDTH - 4).max(4));
+        let clamped_y = y.clamp(4, (overlay_h - h - 4).max(4));
         self.anchor_x = clamped_x;
         self.anchor_y = clamped_y;
         self.hovered = None;
@@ -81,39 +66,32 @@ impl ContextMenu {
     pub fn rebuild_items(&mut self, cfg: &AppConfig) {
         self.items = vec![
             ContextMenuItem {
-                label: format!("Kedi: {}", cfg.palette.label()),
+                label: format!("Cat: {}", cfg.palette.label()),
                 action: MenuAction::CyclePalette,
+                swatch: Some(cfg.palette.swatch_rgb()),
+                danger: false,
             },
             ContextMenuItem {
-                label: format!("Kar: {}", cfg.snow_intensity.label()),
-                action: MenuAction::CycleSnowIntensity,
-            },
-            ContextMenuItem {
-                label: format!("Boyut: {}x", cfg.scale),
-                action: MenuAction::CycleScale,
-            },
-            ContextMenuItem {
-                label: format!(
-                    "Noel Sapkasi: {}",
-                    if cfg.santa_hat { "Acik" } else { "Kapali" }
-                ),
-                action: MenuAction::ToggleSantaHat,
+                label: "Clear Snow".to_string(),
+                action: MenuAction::ClearSnowNow,
+                swatch: None,
+                danger: false,
             },
             ContextMenuItem {
                 label: if cfg.paused {
-                    "Devam Et".to_string()
+                    "Resume".to_string()
                 } else {
-                    "Duraklat".to_string()
+                    "Pause".to_string()
                 },
                 action: MenuAction::TogglePause,
+                swatch: None,
+                danger: false,
             },
             ContextMenuItem {
-                label: "Kari Temizle".to_string(),
-                action: MenuAction::ClearSnowNow,
-            },
-            ContextMenuItem {
-                label: "Cikis".to_string(),
+                label: "Quit".to_string(),
                 action: MenuAction::Quit,
+                swatch: None,
+                danger: true,
             },
         ];
     }

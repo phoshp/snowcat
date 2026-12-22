@@ -11,6 +11,7 @@ impl Rgba {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatPose {
+    Climb,
     Idle,
     Walk,
     Push,
@@ -41,6 +42,7 @@ pub struct SpriteBank {
     pub sleep: Vec<SpriteFrame>,
     pub happy: Vec<SpriteFrame>,
     pub held: Vec<SpriteFrame>,
+    pub icon: SpriteFrame,
 }
 
 static SPRITE_BANK: OnceLock<SpriteBank> = OnceLock::new();
@@ -87,7 +89,12 @@ pub fn sprite_bank() -> &'static SpriteBank {
             decode_png(include_bytes!("../assets/sprites/held_2.png")),
             decode_png(include_bytes!("../assets/sprites/held_3.png")),
         ],
+        icon: decode_png(include_bytes!("../assets/icon.png")),
     })
+}
+
+pub fn app_icon() -> &'static SpriteFrame {
+    &sprite_bank().icon
 }
 
 fn decode_png(bytes: &[u8]) -> SpriteFrame {
@@ -116,25 +123,6 @@ fn decode_png(bytes: &[u8]) -> SpriteFrame {
         }
     }
 
-    // Strip faint bluish-grey ground shadow pixels on the bottom few rows so paws rest cleanly on snow
-    for y in (h.saturating_sub(6))..h {
-        for x in 0..w {
-            let p = pixels[y * w + x];
-            if p.3 > 0 {
-                let is_grey_shadow = p.2 >= p.0
-                    && p.2 >= p.1
-                    && (p.0 as i32 - p.1 as i32).abs() <= 14
-                    && p.0 >= 95
-                    && p.0 <= 175
-                    && p.2 <= 190;
-                if is_grey_shadow {
-                    pixels[y * w + x] = Rgba::TRANSPARENT;
-                }
-            }
-        }
-    }
-
-    // Find lowest non-transparent pixel row so the cat's paws always touch surface_y flush
     let mut bottom_y = h;
     for y in (0..h).rev() {
         if (0..w).any(|x| pixels[y * w + x].3 > 20) {
@@ -152,7 +140,7 @@ fn decode_png(bytes: &[u8]) -> SpriteFrame {
 }
 
 /// Applies optional fur-color recoloring for the 5 selectable cat palettes while preserving
-/// outlines, pink ears, white chest/paws, and bright blue eyes.
+/// outlines, pink ears, white chest/paws, and eyes.
 #[inline]
 pub fn recolor_pixel(p: Rgba, palette: CatPalette, x: usize, y: usize) -> Rgba {
     if p.3 == 0 || palette == CatPalette::OrangeTabby {
@@ -162,7 +150,6 @@ pub fn recolor_pixel(p: Rgba, palette: CatPalette, x: usize, y: usize) -> Rgba {
     let g = p.1 as i32;
     let b = p.2 as i32;
 
-    // Detect warm orange/brown tabby fur (high red relative to blue, not pink ears or white belly)
     let is_orange_fur = r > b + 28 && g > b + 6 && !(r > 215 && b > 140 && g < 170);
     if !is_orange_fur {
         return p;
@@ -180,12 +167,10 @@ pub fn recolor_pixel(p: Rgba, palette: CatPalette, x: usize, y: usize) -> Rgba {
             Rgba(v, v, v.saturating_add(3), p.3)
         }
         CatPalette::Tuxedo => {
-            // Dark charcoal back & head, keeping white chest/paws untouched
             let v = (lum * 38 / 100).clamp(26, 94) as u8;
             Rgba(v, v, v.saturating_add(10), p.3)
         }
         CatPalette::Calico => {
-            // Mix of white, warm orange, and dark patches by pixel region
             let patch = ((x / 9) + (y / 8) * 3) % 5;
             if patch == 0 || patch == 3 {
                 let v = (182 + lum * 28 / 100).clamp(205, 252) as u8;
@@ -200,36 +185,18 @@ pub fn recolor_pixel(p: Rgba, palette: CatPalette, x: usize, y: usize) -> Rgba {
     }
 }
 
-pub fn cat_frame(pose: CatPose, frame_idx: usize) -> (&'static SpriteFrame, (i32, i32)) {
+pub fn cat_frame(pose: CatPose, frame_idx: usize) -> &'static SpriteFrame {
     let bank = sprite_bank();
-    // Returns (frame, (santa_hat_x, santa_hat_y)) in 48x48 coordinates (facing right).
     match pose {
-        CatPose::Walk => (&bank.walk[frame_idx % bank.walk.len()], (22, 3)),
-        CatPose::Push => (&bank.push[frame_idx % bank.push.len()], (23, 6)),
-        CatPose::Idle | CatPose::Sit => (&bank.idle[frame_idx % bank.idle.len()], (22, 3)),
-        CatPose::Stretch | CatPose::Sleep => {
-            let i = frame_idx % bank.sleep.len();
-            let hy = if i >= 2 { 12 } else { 5 };
-            (&bank.sleep[i], (23, hy))
-        }
-        CatPose::Happy => {
-            let i = frame_idx % bank.happy.len();
-            let hy = if i == 1 || i == 2 { 1 } else { 3 };
-            (&bank.happy[i], (22, hy))
-        }
-        CatPose::Held | CatPose::Drop => (&bank.held[frame_idx % bank.held.len()], (22, 3)),
+        CatPose::Climb => &bank.happy[frame_idx % bank.happy.len()],
+        CatPose::Walk => &bank.walk[frame_idx % bank.walk.len()],
+        CatPose::Push => &bank.push[frame_idx % bank.push.len()],
+        CatPose::Idle | CatPose::Sit => &bank.idle[frame_idx % bank.idle.len()],
+        CatPose::Stretch | CatPose::Sleep => &bank.sleep[frame_idx % bank.sleep.len()],
+        CatPose::Happy => &bank.happy[frame_idx % bank.happy.len()],
+        CatPose::Held | CatPose::Drop => &bank.held[frame_idx % bank.held.len()],
     }
 }
-
-/// Cute Santa hat overlay (10x6, drawn at 2x relative to 48x48 cat -> 20x12 px).
-pub const SANTA_HAT: [&str; 6] = [
-    ".....ooo..",
-    "....orrdff",
-    "...orrrdff",
-    "..orrrrrdo",
-    ".offfffffo",
-    "..ooooooo.",
-];
 
 pub const HEART_SPRITE: [&str; 6] = [
     ".oo.oo.",
@@ -243,9 +210,6 @@ pub const HEART_SPRITE: [&str; 6] = [
 pub fn resolve_accessory_char(ch: u8) -> Rgba {
     match ch {
         b'o' => Rgba(42, 24, 22, 255),
-        b'r' => Rgba(230, 44, 54, 255),
-        b'd' => Rgba(172, 24, 34, 255),
-        b'f' => Rgba(252, 254, 255, 255),
         b'k' => Rgba(248, 72, 114, 255),
         b'l' => Rgba(255, 178, 198, 255),
         _ => Rgba::TRANSPARENT,

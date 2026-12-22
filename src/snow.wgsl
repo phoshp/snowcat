@@ -93,11 +93,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let snow_h = sample_snow_height_px(px.x);
     let snow_top_y = u.surface_y - snow_h;
 
-    // 1. Delicate tiny snowflakes strictly inside window width & above snowbank
+    // 1. Delicate tiny snowflakes with long, soft top/edge fade-in (no rectangular popping box!)
     if (inside_window_x && px.y < snow_top_y) {
-        let top_fade = smoothstep(0.0, 10.0, px.y);
-        let edge_fade = smoothstep(0.0, 8.0, px.x - u.win_bounds.x)
-            * smoothstep(0.0, 8.0, u.win_bounds.y - px.x);
+        let tf = smoothstep(0.0, 28.0, px.y);
+        let top_fade = tf * tf;
+        let edge_fade = smoothstep(0.0, 22.0, px.x - u.win_bounds.x)
+            * smoothstep(0.0, 22.0, u.win_bounds.y - px.x);
         let far_snow = tiny_snow_layer(px, 22.0, 20.0, 1.3, 1.25, 0.55);
         let near_snow = tiny_snow_layer(px, 32.0, 34.0, 9.7, 1.95, 0.90);
         let a = clamp((far_snow + near_snow) * top_fade * edge_fade, 0.0, 0.95);

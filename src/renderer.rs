@@ -3,7 +3,6 @@ use crate::menu::ContextMenu;
 use crate::simulation::{CatState, ParticleKind, Simulation};
 use crate::sprites::{
     cat_frame, recolor_pixel, resolve_accessory_char, Rgba, SpriteFrame, CAT_W, HEART_SPRITE,
-    SANTA_HAT,
 };
 
 /// Software pixel buffer in premultiplied BGRA order (native for both Win32 DIB and X11 32-bit ARGB).
@@ -81,27 +80,73 @@ impl FrameBuffer {
         }
     }
 
-    pub fn draw_rect_outline(&mut self, x: i32, y: i32, w: i32, h: i32, color: Rgba) {
-        self.fill_rect(x, y, w, 1, color);
-        self.fill_rect(x, y + h - 1, w, 1, color);
-        self.fill_rect(x, y, 1, h, color);
-        self.fill_rect(x + w - 1, y, 1, h, color);
+    pub fn fill_rounded_rect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, color: Rgba) {
+        if color.3 == 0 || w <= 0 || h <= 0 {
+            return;
+        }
+        let r = r.min(w / 2).min(h / 2).max(0);
+        for dy in 0..h {
+            for dx in 0..w {
+                let in_corner = (dx < r && dy < r && dist2(dx - r, dy - r) > r * r)
+                    || (dx >= w - r && dy < r && dist2(dx - (w - r - 1), dy - r) > r * r)
+                    || (dx < r && dy >= h - r && dist2(dx - r, dy - (h - r - 1)) > r * r)
+                    || (dx >= w - r
+                        && dy >= h - r
+                        && dist2(dx - (w - r - 1), dy - (h - r - 1)) > r * r);
+                if !in_corner {
+                    self.blend_pixel(x + dx, y + dy, color);
+                }
+            }
+        }
     }
 
-    pub fn draw_logical_pixel(&mut self, lx: i32, ly: i32, scale: i32, color: Rgba) {
-        self.fill_rect(lx * scale, ly * scale, scale, scale, color);
+    pub fn draw_rounded_outline(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, color: Rgba) {
+        if color.3 == 0 || w <= 2 || h <= 2 {
+            return;
+        }
+        let r = r.min(w / 2).min(h / 2).max(0);
+        let r_out = r * r;
+        let r_in = (r - 1).max(0) * (r - 1).max(0);
+        for dy in 0..h {
+            for dx in 0..w {
+                let on_edge = if dx < r && dy < r {
+                    let d = dist2(dx - r, dy - r);
+                    d <= r_out && d >= r_in
+                } else if dx >= w - r && dy < r {
+                    let d = dist2(dx - (w - r - 1), dy - r);
+                    d <= r_out && d >= r_in
+                } else if dx < r && dy >= h - r {
+                    let d = dist2(dx - r, dy - (h - r - 1));
+                    d <= r_out && d >= r_in
+                } else if dx >= w - r && dy >= h - r {
+                    let d = dist2(dx - (w - r - 1), dy - (h - r - 1));
+                    d <= r_out && d >= r_in
+                } else {
+                    dx == 0 || dx == w - 1 || dy == 0 || dy == h - 1
+                };
+                if on_edge {
+                    self.blend_pixel(x + dx, y + dy, color);
+                }
+            }
+        }
     }
 
     pub fn draw_sprite_frame(
         &mut self,
         frame: &SpriteFrame,
-        origin_lx: i32,
-        origin_ly: i32,
-        scale: i32,
+        origin_x: i32,
+        origin_y: i32,
         flip_x: bool,
         palette: CatPalette,
+        clip_max_y: Option<i32>,
     ) {
         for ry in 0..frame.height {
+            let py = origin_y + ry as i32;
+            if let Some(max_y) = clip_max_y {
+                if py >= max_y {
+                    continue;
+                }
+            }
             for rx in 0..frame.width {
                 let raw = frame.pixels[ry * frame.width + rx];
                 if raw.3 == 0 {
@@ -109,12 +154,7 @@ impl FrameBuffer {
                 }
                 let c = recolor_pixel(raw, palette, rx, ry);
                 let draw_rx = if flip_x { frame.width - 1 - rx } else { rx };
-                self.draw_logical_pixel(
-                    origin_lx + draw_rx as i32,
-                    origin_ly + ry as i32,
-                    scale,
-                    c,
-                );
+                self.blend_pixel(origin_x + draw_rx as i32, py, c);
             }
         }
     }
@@ -122,29 +162,81 @@ impl FrameBuffer {
     pub fn draw_accessory(
         &mut self,
         rows: &[&str],
-        origin_lx: i32,
-        origin_ly: i32,
+        origin_x: i32,
+        origin_y: i32,
         scale: i32,
-        flip_x: bool,
         alpha_mul: f32,
     ) {
         let a_mul = alpha_mul.clamp(0.0, 1.0);
         for (ry, row) in rows.iter().enumerate() {
-            let bytes = row.as_bytes();
-            let w = bytes.len();
-            for (rx, &ch) in bytes.iter().enumerate() {
+            for (rx, &ch) in row.as_bytes().iter().enumerate() {
                 let mut c = resolve_accessory_char(ch);
                 if c.3 == 0 {
                     continue;
                 }
                 c.3 = ((c.3 as f32) * a_mul).round() as u8;
-                let draw_rx = if flip_x { w - 1 - rx } else { rx };
-                self.draw_logical_pixel(
-                    origin_lx + draw_rx as i32,
-                    origin_ly + ry as i32,
+                self.fill_rect(
+                    origin_x + (rx as i32) * scale,
+                    origin_y + (ry as i32) * scale,
+                    scale,
                     scale,
                     c,
                 );
+            }
+        }
+    }
+
+    pub fn draw_snowball(&mut self, cx: f32, cy: f32, radius: f32, angle: f32, alpha: f32) {
+        let r = radius.round() as i32;
+        if r < 2 || alpha <= 0.02 {
+            return;
+        }
+        let icx = cx.round() as i32;
+        let icy = cy.round() as i32;
+        let a_mul = alpha.clamp(0.0, 1.0);
+
+        let scale_a = |rgba: Rgba| -> Rgba {
+            Rgba(rgba.0, rgba.1, rgba.2, ((rgba.3 as f32) * a_mul).round() as u8)
+        };
+        let snow_top = scale_a(Rgba(253, 254, 255, 252));
+        let snow_mid = scale_a(Rgba(228, 241, 253, 248));
+        let snow_shadow = scale_a(Rgba(192, 216, 242, 245));
+        let snow_outline = scale_a(Rgba(136, 168, 202, 235));
+        let dimple_col = scale_a(Rgba(174, 204, 234, 230));
+        let highlight_col = scale_a(Rgba(255, 255, 255, 255));
+
+        let r_sq = r * r;
+        let inner_sq = (r - 1).max(0) * (r - 1).max(0);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let d2 = dx * dx + dy * dy;
+                if d2 <= r_sq {
+                    let c = if d2 >= inner_sq && r >= 3 {
+                        snow_outline
+                    } else if dx + dy < -r / 3 {
+                        snow_top
+                    } else if dy > r / 3 {
+                        snow_shadow
+                    } else {
+                        snow_mid
+                    };
+                    self.blend_pixel(icx + dx, icy + dy, c);
+                }
+            }
+        }
+
+        // Rotating texture dimples + snow crest highlight so the snowball visibly rolls!
+        if r >= 3 {
+            let orbit = (r as f32) * 0.52;
+            for k in 0..3 {
+                let a = angle + (k as f32) * (std::f32::consts::TAU / 3.0);
+                let px = icx + (a.cos() * orbit).round() as i32;
+                let py = icy + (a.sin() * orbit).round() as i32;
+                let col = if k == 0 { highlight_col } else { dimple_col };
+                self.blend_pixel(px, py, col);
+                if r >= 6 {
+                    self.blend_pixel(px + 1, py, col);
+                }
             }
         }
     }
@@ -165,17 +257,21 @@ impl FrameBuffer {
     }
 }
 
-/// Renders only the crisp pixel-art cat, carried snow mound, floating particles, and context menu.
-/// Used as the foreground sprite layer composited by the wgpu WGSL shader.
+#[inline]
+fn dist2(dx: i32, dy: i32) -> i32 {
+    dx * dx + dy * dy
+}
+
+/// Renders only the crisp foreground layer (cat, rolling snowballs, particles, context menu)
+/// composited on top of the wgpu WGSL snow shader.
 pub fn render_sprites_and_ui(
     fb: &mut FrameBuffer,
     sim: &Simulation,
     cfg: &AppConfig,
     menu: &ContextMenu,
 ) {
-    let s = cfg.scale.max(1) as i32;
-    let px_w = (sim.overlay_w_logical as u32) * (s as u32);
-    let px_h = (sim.overlay_h_logical as u32) * (s as u32);
+    let px_w = sim.overlay_w_logical as u32;
+    let px_h = sim.overlay_h_logical as u32;
     fb.resize_and_clear(px_w, px_h);
     draw_sprites_and_ui_onto(fb, sim, cfg, menu);
 }
@@ -187,24 +283,20 @@ pub fn render_scene(
     cfg: &AppConfig,
     menu: &ContextMenu,
 ) {
-    let s = cfg.scale.max(1) as i32;
-    let px_w = (sim.overlay_w_logical as u32) * (s as u32);
-    let px_h = (sim.overlay_h_logical as u32) * (s as u32);
+    let px_w = sim.overlay_w_logical as u32;
+    let px_h = sim.overlay_h_logical as u32;
     fb.resize_and_clear(px_w, px_h);
 
     let surface_y = sim.surface_y_logical.round() as i32;
     let win_left = sim.win_left_logical.round() as i32;
 
     for f in &sim.snowflakes {
+        let tf = (f.y / 28.0).clamp(0.0, 1.0);
+        let alpha = (tf * tf * 220.0).round() as u8;
         let lx = f.x.round() as i32;
         let ly = f.y.round() as i32;
         let sz = f.size as i32;
-        let color = if sz == 2 {
-            Rgba(245, 250, 255, 235)
-        } else {
-            Rgba(235, 246, 255, 200)
-        };
-        fb.fill_rect(lx * s, ly * s, sz * s, sz * s, color);
+        fb.fill_rect(lx, ly, sz, sz, Rgba(242, 249, 255, alpha));
     }
 
     let snow_top = Rgba(252, 254, 255, 250);
@@ -225,17 +317,19 @@ pub fn render_scene(
             } else {
                 snow_mid
             };
-            fb.draw_logical_pixel(lx, ly, s, color);
+            fb.blend_pixel(lx, ly, color);
         }
     }
 
     for p in &sim.falling_snow {
         let alpha = (p.alpha.clamp(0.0, 1.0) * 245.0).round() as u8;
-        let color = Rgba(242, 249, 255, alpha);
-        let lx = p.x.round() as i32;
-        let ly = p.y.round() as i32;
-        let sz = p.size as i32;
-        fb.fill_rect(lx * s, ly * s, sz * s, sz * s, color);
+        fb.fill_rect(
+            p.x.round() as i32,
+            p.y.round() as i32,
+            p.size as i32,
+            p.size as i32,
+            Rgba(242, 249, 255, alpha),
+        );
     }
 
     draw_sprites_and_ui_onto(fb, sim, cfg, menu);
@@ -247,161 +341,110 @@ fn draw_sprites_and_ui_onto(
     cfg: &AppConfig,
     menu: &ContextMenu,
 ) {
-    let s = cfg.scale.max(1) as i32;
     let surface_y = sim.surface_y_logical.round() as i32;
-    let snow_top = Rgba(252, 254, 255, 250);
-    let snow_mid = Rgba(226, 240, 252, 245);
 
-    // Growing shaded rolling snowball in front of cat's paws while pushing (caps at MAX_SNOWBALL)
-    if matches!(sim.state, CatState::PushingSnow { .. }) && sim.carried_snow > 0.4 {
-        let dir = if sim.facing_right { 1 } else { -1 };
-        let ratio = (sim.carried_snow / crate::simulation::MAX_SNOWBALL).clamp(0.0, 1.0);
-        let radius = (2.0 + ratio * 6.0).round() as i32; // grows from r=2 up to r=8 (16px diameter)
-        let ball_cx = sim.cat_x.round() as i32 + dir * (16 + radius);
-        let ball_cy = surface_y - radius;
-        let snow_outline = Rgba(148, 178, 210, 235);
-        let snow_shadow = Rgba(196, 220, 244, 248);
-        for dy in -radius..=radius {
-            for dx in -radius..=radius {
-                let dist_sq = dx * dx + dy * dy;
-                let r_sq = radius * radius;
-                if dist_sq <= r_sq {
-                    let is_edge = dist_sq >= (radius - 1).max(0) * (radius - 1).max(0) && radius >= 3;
-                    let c = if is_edge {
-                        snow_outline
-                    } else if dx + dy < -radius / 3 {
-                        snow_top
-                    } else if dy > radius / 3 {
-                        snow_shadow
-                    } else {
-                        snow_mid
-                    };
-                    fb.draw_logical_pixel(ball_cx + dx, ball_cy + dy, s, c);
-                }
-            }
-        }
+    // 1. Launched rolling snowballs tumbling off the window edges
+    for b in &sim.launched_snowballs {
+        fb.draw_snowball(b.x, b.y, b.radius, b.angle, b.alpha);
     }
 
-    // PixelLab 48x48 Cat aligned flush onto surface_y via exact frame.bottom_y
+    // 2. Active growing rolling snowball pushed in front of the cat
+    if let Some((bx, by, radius)) = sim.active_snowball() {
+        fb.draw_snowball(bx, by, radius, sim.snowball_angle, 1.0);
+    }
+
+    // 3. PixelLab 48x48 Cat (clipped at surface_y while climbing up from behind the window!)
     let pose = sim.current_pose();
-    let (frame, (hat_ox, hat_oy)) = cat_frame(pose, sim.anim_frame);
-    let cat_origin_lx = (sim.cat_x - (CAT_W as f32) * 0.5).round() as i32;
-    let cat_origin_ly = sim.cat_y.round() as i32 - (frame.bottom_y as i32);
+    let frame = cat_frame(pose, sim.anim_frame);
+    let cat_origin_x = (sim.cat_x - (CAT_W as f32) * 0.5).round() as i32;
+    let cat_origin_y = sim.cat_y.round() as i32 - (frame.bottom_y as i32);
     let flip_x = !sim.facing_right;
+    let clip_y = if sim.state == CatState::ClimbingIn {
+        Some(surface_y)
+    } else {
+        None
+    };
 
-    fb.draw_sprite_frame(frame, cat_origin_lx, cat_origin_ly, s, flip_x, cfg.palette);
+    fb.draw_sprite_frame(frame, cat_origin_x, cat_origin_y, flip_x, cfg.palette, clip_y);
 
-    if cfg.santa_hat && pose != crate::sprites::CatPose::Drop {
-        let hat_pixel_scale = s * 2;
-        let hat_w_log = (SANTA_HAT[0].len() as i32) * 2;
-        let draw_hat_x_log = if flip_x {
-            cat_origin_lx + (CAT_W as i32) - hat_ox - hat_w_log
-        } else {
-            cat_origin_lx + hat_ox
-        };
-        let draw_hat_y_log = cat_origin_ly + hat_oy;
-        for (ry, row) in SANTA_HAT.iter().enumerate() {
-            let bytes = row.as_bytes();
-            let w = bytes.len();
-            for (rx, &ch) in bytes.iter().enumerate() {
-                let c = resolve_accessory_char(ch);
-                if c.3 == 0 {
-                    continue;
-                }
-                let draw_rx = if flip_x { w - 1 - rx } else { rx } as i32;
-                fb.fill_rect(
-                    draw_hat_x_log * s + draw_rx * hat_pixel_scale,
-                    draw_hat_y_log * s + (ry as i32) * hat_pixel_scale,
-                    hat_pixel_scale,
-                    hat_pixel_scale,
-                    c,
-                );
-            }
-        }
-    }
-
-    // Floating particles (Hearts, Zzz, Sparkles)
+    // 4. Floating particles (Hearts, Zzz, Sparkles)
     for p in &sim.particles {
         let fade = 1.0 - (p.life / p.max_life).clamp(0.0, 1.0);
         let lx = p.x.round() as i32;
         let ly = p.y.round() as i32;
         match p.kind {
             ParticleKind::Heart => {
-                fb.draw_accessory(&HEART_SPRITE, lx - 3, ly - 3, s * 2, false, fade);
+                fb.draw_accessory(&HEART_SPRITE, lx - 6, ly - 6, 2, fade);
             }
             ParticleKind::Zzz => {
                 let a = (fade * 230.0).round() as u8;
                 let c = Rgba(210, 232, 255, a);
-                let z = s * 2;
-                let px = lx * s;
-                let py = ly * s;
-                fb.fill_rect(px, py, z * 3, z, c);
-                fb.fill_rect(px + z, py + z, z, z, c);
-                fb.fill_rect(px, py + z * 2, z * 3, z, c);
+                fb.fill_rect(lx, ly, 6, 2, c);
+                fb.fill_rect(lx + 2, ly + 2, 2, 2, c);
+                fb.fill_rect(lx, ly + 4, 6, 2, c);
             }
             ParticleKind::Sparkle => {
                 let a = (fade * 255.0).round() as u8;
                 let c = Rgba(255, 234, 128, a);
-                fb.draw_logical_pixel(lx, ly, s, c);
-                fb.draw_logical_pixel(lx - 1, ly, s, Rgba(255, 255, 255, a / 2));
-                fb.draw_logical_pixel(lx + 1, ly, s, Rgba(255, 255, 255, a / 2));
-                fb.draw_logical_pixel(lx, ly - 1, s, Rgba(255, 255, 255, a / 2));
-                fb.draw_logical_pixel(lx, ly + 1, s, Rgba(255, 255, 255, a / 2));
+                fb.blend_pixel(lx, ly, c);
+                fb.blend_pixel(lx - 1, ly, Rgba(255, 255, 255, a / 2));
+                fb.blend_pixel(lx + 1, ly, Rgba(255, 255, 255, a / 2));
+                fb.blend_pixel(lx, ly - 1, Rgba(255, 255, 255, a / 2));
+                fb.blend_pixel(lx, ly + 1, Rgba(255, 255, 255, a / 2));
             }
         }
     }
 
-    // In-overlay pixel-art right-click context menu
-    if let Some(bounds) = menu.bounds() {
-        fb.fill_rect(bounds.x, bounds.y, bounds.w, bounds.h, Rgba(24, 28, 42, 240));
-        fb.draw_rect_outline(
-            bounds.x,
-            bounds.y,
-            bounds.w,
-            bounds.h,
-            Rgba(158, 198, 238, 255),
-        );
-        fb.draw_rect_outline(
-            bounds.x + 1,
-            bounds.y + 1,
-            bounds.w - 2,
-            bounds.h - 2,
-            Rgba(52, 62, 92, 255),
-        );
+    // 5. Sleek rounded dark-glass English right-click context menu
+    if let Some(b) = menu.bounds() {
+        // Soft drop shadow
+        fb.fill_rounded_rect(b.x + 2, b.y + 3, b.w, b.h, 7, Rgba(6, 10, 18, 120));
+        // Main frosted slate card
+        fb.fill_rounded_rect(b.x, b.y, b.w, b.h, 7, Rgba(24, 30, 44, 242));
+        // Subtle top gloss strip
+        fb.fill_rounded_rect(b.x + 1, b.y + 1, b.w - 2, 10, 6, Rgba(255, 255, 255, 10));
+        // Crisp outer rim
+        fb.draw_rounded_outline(b.x, b.y, b.w, b.h, 7, Rgba(110, 142, 184, 210));
 
         for (idx, item) in menu.items.iter().enumerate() {
-            let iy = bounds.y + ContextMenu::PADDING + (idx as i32) * ContextMenu::ITEM_H;
+            let iy = b.y + ContextMenu::PADDING + (idx as i32) * ContextMenu::ITEM_H;
             let is_hovered = menu.hovered == Some(idx);
-            if is_hovered {
-                fb.fill_rect(
-                    bounds.x + 3,
-                    iy,
-                    bounds.w - 6,
-                    ContextMenu::ITEM_H - 1,
-                    Rgba(62, 96, 148, 245),
-                );
+
+            // Subtle divider before Quit
+            if item.danger && idx > 0 {
+                fb.fill_rect(b.x + 10, iy - 1, b.w - 20, 1, Rgba(74, 88, 118, 150));
             }
+
+            if is_hovered {
+                let pill_col = if item.danger {
+                    Rgba(176, 56, 68, 225)
+                } else {
+                    Rgba(58, 108, 168, 235)
+                };
+                fb.fill_rounded_rect(b.x + 5, iy + 1, b.w - 10, ContextMenu::ITEM_H - 2, 4, pill_col);
+            }
+
+            let mut text_x = b.x + 12;
+            if let Some((sr, sg, sb)) = item.swatch {
+                fb.fill_rounded_rect(text_x, iy + 6, 9, 9, 2, Rgba(sr, sg, sb, 255));
+                fb.draw_rounded_outline(text_x, iy + 6, 9, 9, 2, Rgba(255, 255, 255, 180));
+                text_x += 14;
+            }
+
             let text_color = if is_hovered {
                 Rgba(255, 255, 255, 255)
+            } else if item.danger {
+                Rgba(246, 158, 166, 255)
             } else {
-                Rgba(226, 236, 248, 255)
+                Rgba(230, 238, 250, 255)
             };
-            fb.draw_text(bounds.x + 8, iy + 5, &item.label, text_color);
+            fb.draw_text(text_x, iy + 7, &item.label, text_color);
         }
     }
 }
 
 fn glyph_5x7(ch: char) -> [u8; 7] {
-    let c = match ch {
-        'ç' | 'Ç' => 'c',
-        'ğ' | 'Ğ' => 'g',
-        'ı' | 'İ' => 'i',
-        'ö' | 'Ö' => 'o',
-        'ş' | 'Ş' => 's',
-        'ü' | 'Ü' => 'u',
-        other => other,
-    };
-    match c.to_ascii_uppercase() {
+    match ch.to_ascii_uppercase() {
         'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
         'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
         'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
@@ -428,10 +471,6 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
         'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
         'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
         ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
         '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
         '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],

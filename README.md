@@ -1,15 +1,15 @@
 # snowcat
 
-A lightweight desktop pet written in Rust. Snow falls onto the top edge of your active window, and a pixel-art cat walks along it to shovel the snow off the sides.
+A lightweight desktop pet written in Rust with `wgpu` shaders. Snow falls onto the top edge of your active window, and a pixel-art cat climbs onto it and rolls snowballs off the sides.
 
 Supports **Windows (Win32)** and **Linux (X11 / XWayland)**.
 
 ## Features
 
-- Tracks the active window (auto-hides on fullscreen apps, sits on the top bar when maximized)
+- Tracks the active window at 60 FPS (auto-hides on fullscreen apps and popups; sits along the titlebar bottom when maximized or near the top of the screen)
 - Click-through overlay; only the cat and open menu capture mouse input
-- Left-click to pet, double-click to toggle the Santa hat, drag-and-drop onto another window, right-click for settings
-- System tray menu and persistent `config.toml` (5 cat palettes, 3 snow levels, 1x–3x scale)
+- Left-click to pet, double-click for a happy burst, drag-and-drop onto another window, right-click for menu
+- System tray icon and persistent `config.toml` (5 cat palettes)
 
 ## Build & Run
 

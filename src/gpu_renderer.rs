@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, SnowIntensity};
+use crate::config::AppConfig;
 use crate::menu::ContextMenu;
 use crate::renderer::{render_sprites_and_ui, FrameBuffer};
 use crate::simulation::Simulation;
@@ -322,12 +322,11 @@ impl GpuRenderer {
         cfg: &AppConfig,
         menu: &ContextMenu,
     ) {
-        let s = cfg.scale.max(1) as f32;
-        let px_w = (sim.overlay_w_logical as u32) * cfg.scale.max(1);
-        let px_h = (sim.overlay_h_logical as u32) * cfg.scale.max(1);
+        let px_w = sim.overlay_w_logical as u32;
+        let px_h = sim.overlay_h_logical as u32;
         self.ensure_size(px_w, px_h);
 
-        // 1. Draw crisp pixel-art cat, hat, particles, and menu onto sprite_fb (premultiplied BGRA)
+        // 1. Draw crisp foreground sprites, rolling snowballs, particles, and menu
         render_sprites_and_ui(&mut self.sprite_fb, sim, cfg, menu);
 
         // 2. Upload sprite layer texture
@@ -362,18 +361,18 @@ impl GpuRenderer {
             bytemuck::cast_slice(&self.heights_scratch[..num_cols.max(1)]),
         );
 
-        // 4. Pack physics snowflakes & pushed snow chunks into flakes buffer
+        // 4. Pack physics snowflakes (with smooth top fade-in!) & pushed snow particles
         let mut n_flakes = 0usize;
         for f in &sim.snowflakes {
             if n_flakes >= MAX_FLAKES {
                 break;
             }
-            self.flakes_scratch[n_flakes] = [
-                f.x * s,
-                f.y * s,
-                (f.size as f32) * s * 0.75,
-                0.85,
-            ];
+            let tf = (f.y / 28.0).clamp(0.0, 1.0);
+            let smooth_a = tf * tf * 0.85;
+            if smooth_a <= 0.01 {
+                continue;
+            }
+            self.flakes_scratch[n_flakes] = [f.x, f.y, (f.size as f32) * 0.85, smooth_a];
             n_flakes += 1;
         }
         for p in &sim.falling_snow {
@@ -381,9 +380,9 @@ impl GpuRenderer {
                 break;
             }
             self.flakes_scratch[n_flakes] = [
-                p.x * s,
-                p.y * s,
-                (p.size as f32) * s * 0.95,
+                p.x,
+                p.y,
+                (p.size as f32) * 1.0,
                 p.alpha.clamp(0.0, 1.0),
             ];
             n_flakes += 1;
@@ -394,21 +393,16 @@ impl GpuRenderer {
             bytemuck::cast_slice(&self.flakes_scratch[..n_flakes.max(1)]),
         );
 
-        // 5. Upload uniforms
-        let win_left_px = sim.win_left_logical * s;
-        let win_right_px = (sim.win_left_logical + sim.win_width_logical as f32) * s;
-        let intensity = match cfg.snow_intensity {
-            SnowIntensity::Light => 0.45,
-            SnowIntensity::Normal => 1.0,
-            SnowIntensity::Blizzard => 1.85,
-        };
+        // 5. Upload uniforms (fixed 1x scale, Normal intensity = 1.0)
+        let win_left_px = sim.win_left_logical;
+        let win_right_px = sim.win_left_logical + sim.win_width_logical as f32;
         let uniforms = Uniforms {
             resolution: [px_w as f32, px_h as f32],
             win_bounds: [win_left_px, win_right_px],
-            surface_y: sim.surface_y_logical * s,
-            scale: s,
+            surface_y: sim.surface_y_logical,
+            scale: 1.0,
             time: sim.time,
-            snow_intensity: intensity,
+            snow_intensity: 1.0,
             num_columns: num_cols as u32,
             num_flakes: n_flakes as u32,
             _pad0: 0,
