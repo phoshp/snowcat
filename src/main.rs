@@ -2,7 +2,6 @@
 
 mod autostart;
 mod config;
-mod gpu_renderer;
 mod menu;
 mod platform;
 mod renderer;
@@ -11,7 +10,6 @@ mod sprites;
 mod tray;
 
 use config::AppConfig;
-use gpu_renderer::GpuRenderer;
 use menu::{ContextMenu, MenuAction};
 use platform::{create_overlay, OverlayEvent, WindowInfo};
 use renderer::{render_scene, FrameBuffer};
@@ -56,7 +54,6 @@ fn main() {
         }
     };
 
-    let mut gpu = GpuRenderer::new();
     let mut sim = Simulation::new(600, false);
     let mut fb = FrameBuffer::new(600, 110);
     let mut context_menu = ContextMenu::default();
@@ -284,15 +281,11 @@ fn main() {
             }
         }
 
-        // 4. Step simulation & render frame (30 FPS)
+        // 4. Step simulation & render frame (30 FPS, pure CPU)
         if let Some(win) = tracked_win {
             if !win.is_fullscreen && !cfg.paused {
                 sim.step(dt);
-                if let Some(ref mut gpu_ren) = gpu {
-                    gpu_ren.render(&mut fb, &sim, &cfg, &context_menu);
-                } else {
-                    render_scene(&mut fb, &sim, &cfg, &context_menu);
-                }
+                render_scene(&mut fb, &sim, &cfg, &context_menu);
 
                 let mut interactive = vec![sim.cat_bounds_px()];
                 if let Some(m) = context_menu.bounds() {
