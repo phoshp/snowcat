@@ -50,7 +50,6 @@ fn main() {
 
     let mut cfg = AppConfig::load();
     autostart::sync(cfg.autostart);
-    let tray = TrayHandle::spawn(&cfg);
     let mut overlay = match create_overlay() {
         Ok(o) => o,
         Err(err) => {
@@ -58,6 +57,11 @@ fn main() {
             return;
         }
     };
+    let tray = TrayHandle::spawn(&cfg, !overlay.handles_native_tray());
+    if overlay.handles_native_tray() {
+        overlay.attach_tray_sender(tray.sender());
+        overlay.sync_tray_config(&cfg);
+    }
 
     let mut sim = Simulation::new(600, false);
     let mut fb = FrameBuffer::new(600, 110);
@@ -84,7 +88,15 @@ fn main() {
 
         // 1. Process system tray actions
         for action in tray.poll_actions() {
-            if apply_menu_action(action, &mut cfg, &mut sim, &tray, tracked_win, &mut snow_memory) {
+            if apply_menu_action(
+                action,
+                &mut cfg,
+                &mut sim,
+                &tray,
+                overlay.as_mut(),
+                tracked_win,
+                &mut snow_memory,
+            ) {
                 running = false;
             }
             if context_menu.open {
@@ -129,6 +141,7 @@ fn main() {
                                 &mut cfg,
                                 &mut sim,
                                 &tray,
+                                overlay.as_mut(),
                                 tracked_win,
                                 &mut snow_memory,
                             ) {
@@ -315,6 +328,7 @@ fn apply_menu_action(
     cfg: &mut AppConfig,
     sim: &mut Simulation,
     tray: &TrayHandle,
+    overlay: &mut dyn platform::PlatformOverlay,
     tracked_win: Option<WindowInfo>,
     snow_memory: &mut HashMap<u64, Vec<f32>>,
 ) -> bool {
@@ -336,5 +350,6 @@ fn apply_menu_action(
     }
     cfg.save();
     tray.sync_config(cfg);
+    overlay.sync_tray_config(cfg);
     false
 }

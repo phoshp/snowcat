@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "SnowCat"
+            }
+        ],
+        "Description": "Reports active and visible window geometry to SnowCat over D-Bus on KDE Plasma Wayland.",
+        "Icon": "preferences-system-windows",
+        "Id": "snowcat",
+        "License": "MIT",
+        "Name": "SnowCat Window Bridge",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

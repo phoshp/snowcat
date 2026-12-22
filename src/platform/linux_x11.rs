@@ -110,7 +110,7 @@ pub struct X11Overlay {
 impl X11Overlay {
     pub fn new() -> Result<Self, String> {
         let (conn, screen_num) = RustConnection::connect(None)
-            .map_err(|e| format!("X11 baglantisi kurulamadi (DISPLAY ayarli mi?): {e}"))?;
+            .map_err(|e| format!("Failed to connect to X11 display (is DISPLAY set?): {e}"))?;
         let screen = &conn.setup().roots[screen_num];
         let root = screen.root;
 

@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 pub struct TrayHandle {
+    tx: Sender<MenuAction>,
     rx: Receiver<MenuAction>,
     shared_cfg: Arc<Mutex<AppConfig>>,
     #[cfg(target_os = "linux")]
@@ -11,22 +12,33 @@ pub struct TrayHandle {
 }
 
 impl TrayHandle {
-    pub fn spawn(cfg: &AppConfig) -> Self {
+    pub fn spawn(cfg: &AppConfig, spawn_platform_tray: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let shared_cfg = Arc::new(Mutex::new(cfg.clone()));
 
         #[cfg(target_os = "linux")]
-        let linux_handle = linux_tray::spawn(tx, Arc::clone(&shared_cfg));
+        let linux_handle = if spawn_platform_tray {
+            linux_tray::spawn(tx.clone(), Arc::clone(&shared_cfg))
+        } else {
+            None
+        };
 
         #[cfg(target_os = "windows")]
-        windows_tray::spawn(tx, Arc::clone(&shared_cfg));
+        if spawn_platform_tray {
+            windows_tray::spawn(tx.clone(), Arc::clone(&shared_cfg));
+        }
 
         Self {
+            tx,
             rx,
             shared_cfg,
             #[cfg(target_os = "linux")]
             linux_handle,
         }
+    }
+
+    pub fn sender(&self) -> Sender<MenuAction> {
+        self.tx.clone()
     }
 
     pub fn sync_config(&self, cfg: &AppConfig) {

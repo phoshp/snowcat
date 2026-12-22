@@ -1,5 +1,16 @@
-use crate::menu::Rect;
+use crate::config::AppConfig;
+use crate::menu::{MenuAction, Rect};
 use crate::renderer::FrameBuffer;
+use std::sync::mpsc::Sender;
+
+#[cfg(target_os = "linux")]
+pub mod linux_gnome_wayland;
+
+#[cfg(target_os = "linux")]
+pub mod linux_layer_shell;
+
+#[cfg(target_os = "linux")]
+pub mod linux_window_trackers;
 
 #[cfg(target_os = "linux")]
 pub mod linux_x11;
@@ -63,11 +74,59 @@ pub trait PlatformOverlay {
     /// Sleeps efficiently until OS events arrive (moving the overlay immediately if the tracked
     /// window moved) or `max_wait` elapses.
     fn wait_for_events(&mut self, max_wait: std::time::Duration);
+    fn attach_tray_sender(&mut self, _tx: Sender<MenuAction>) {}
+    fn sync_tray_config(&mut self, _cfg: &AppConfig) {}
+    fn handles_native_tray(&self) -> bool {
+        false
+    }
 }
 
 pub fn create_overlay() -> Result<Box<dyn PlatformOverlay>, String> {
     #[cfg(target_os = "linux")]
     {
+        let is_wayland = std::env::var("XDG_SESSION_TYPE")
+            .map(|v| v.eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false)
+            || std::env::var_os("WAYLAND_DISPLAY").is_some();
+
+        if is_wayland {
+            // 1. Try wlr-layer-shell + compositor tracker (Hyprland, Sway, KDE Plasma Wayland)
+            if let Some(tracker) = linux_window_trackers::detect_tracker() {
+                match linux_layer_shell::LayerShellOverlay::new(tracker) {
+                    Ok(ov) => return Ok(Box::new(ov)),
+                    Err(err) => {
+                        eprintln!("SnowCat: wlr-layer-shell unavailable ({err}), trying fallback...");
+                    }
+                }
+            }
+
+            // 2. Try GNOME Shell extension bridge (retry briefly on login/autostart race)
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut last_err;
+            loop {
+                match linux_gnome_wayland::GnomeWaylandOverlay::connect() {
+                    Ok(ov) => return Ok(Box::new(ov)),
+                    Err(wl_err) => {
+                        last_err = wl_err;
+                        if std::time::Instant::now() >= deadline {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                }
+            }
+
+            // 3. Fallback to X11/XWayland if available
+            if let Ok(x11) = linux_x11::X11Overlay::new() {
+                eprintln!(
+                    "SnowCat: Wayland backend unavailable, falling back to XWayland. ({last_err})"
+                );
+                return Ok(Box::new(x11));
+            }
+            return Err(format!(
+                "{last_err}\nFor GNOME Wayland, install the extension: ./installer/install-gnome-extension.sh\nFor KDE Plasma Wayland, install the KWin script: ./installer/install-kwin-script.sh"
+            ));
+        }
         Ok(Box::new(linux_x11::X11Overlay::new()?))
     }
     #[cfg(target_os = "windows")]
@@ -76,6 +135,6 @@ pub fn create_overlay() -> Result<Box<dyn PlatformOverlay>, String> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        Err("Desteklenmeyen isletim sistemi (sadece Windows ve Linux X11 desteklenir).".to_string())
+        Err("Unsupported operating system (only Windows and Linux are supported).".to_string())
     }
 }
