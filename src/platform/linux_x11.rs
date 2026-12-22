@@ -261,7 +261,7 @@ impl X11Overlay {
 
         let states = self.get_u32_prop(win, self.atoms.net_wm_state);
         let is_fullscreen = states.contains(&self.atoms.net_wm_state_fullscreen);
-        let is_maximized = states.contains(&self.atoms.net_wm_state_max_vert) && y <= 4;
+        let is_maximized = states.contains(&self.atoms.net_wm_state_max_vert);
 
         Some(WindowInfo {
             id: win as u64,
@@ -269,6 +269,7 @@ impl X11Overlay {
             y,
             width,
             height,
+            monitor_top: 0,
             is_maximized,
             is_fullscreen,
         })

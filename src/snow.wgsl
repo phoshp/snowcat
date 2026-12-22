@@ -142,11 +142,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 1. Multi-layer 6-pointed crystalline snowfall strictly inside window width & above snowbank
     if (inside_window_x && px.y < snow_top_y) {
-        let top_fade = smoothstep(0.0, 16.0, px.y);
+        let top_fade = smoothstep(0.0, 12.0, px.y);
         let edge_fade = smoothstep(0.0, 8.0, px.x - u.win_bounds.x)
             * smoothstep(0.0, 8.0, u.win_bounds.y - px.x);
-        let far_snow = procedural_snow_layer(px, 28.0, 22.0, 1.3, 0.62);
-        let near_snow = procedural_snow_layer(px, 42.0, 38.0, 9.7, 0.95);
+        let far_snow = procedural_snow_layer(px, 26.0, 22.0, 1.3, 0.58);
+        let near_snow = procedural_snow_layer(px, 38.0, 36.0, 9.7, 0.90);
         let a = clamp((far_snow + near_snow) * top_fade * edge_fade, 0.0, 0.96);
         if (a > 0.005) {
             let flake_col = vec3<f32>(0.94, 0.98, 1.0);

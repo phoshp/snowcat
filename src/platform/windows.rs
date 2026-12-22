@@ -241,14 +241,15 @@ impl Win32Overlay {
 
             let is_zoomed = IsZoomed(hwnd).as_bool();
 
-            // Monitor bounds for fullscreen & maximized top-edge detection
+            // Monitor bounds for fullscreen & top-of-screen clearance
             let mut is_fullscreen = false;
-            let mut at_monitor_top = false;
+            let mut monitor_top = 0i32;
             let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut mi: MONITORINFO = zeroed();
             mi.cbSize = size_of::<MONITORINFO>() as u32;
             if GetMonitorInfoW(hmon, &mut mi).as_bool() {
                 let m = mi.rcMonitor;
+                monitor_top = m.top;
                 let mut raw_rect = RECT::default();
                 let _ = GetWindowRect(hwnd, &mut raw_rect);
                 if raw_rect.left <= m.left
@@ -259,7 +260,6 @@ impl Win32Overlay {
                 {
                     is_fullscreen = true;
                 }
-                at_monitor_top = rect.top <= m.top + 4;
             }
 
             Some(WindowInfo {
@@ -268,7 +268,8 @@ impl Win32Overlay {
                 y: rect.top,
                 width,
                 height,
-                is_maximized: is_zoomed && at_monitor_top,
+                monitor_top,
+                is_maximized: is_zoomed,
                 is_fullscreen,
             })
         }
@@ -321,10 +322,15 @@ impl PlatformOverlay for Win32Overlay {
     }
 
     fn set_geometry(&mut self, x: i32, y: i32, width: u32, height: u32) {
+        let w = width.max(1);
+        let h = height.max(1);
+        if self.state.win_x == x && self.state.win_y == y && self.width == w && self.height == h {
+            return;
+        }
         self.state.win_x = x;
         self.state.win_y = y;
-        self.width = width.max(1);
-        self.height = height.max(1);
+        self.width = w;
+        self.height = h;
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,

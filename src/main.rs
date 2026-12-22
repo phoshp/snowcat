@@ -19,10 +19,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tray::TrayHandle;
 
-const FRAME_TIME: Duration = Duration::from_millis(33); // ~30 FPS
-const WINDOW_POLL_INTERVAL: Duration = Duration::from_millis(75);
+const FRAME_TIME: Duration = Duration::from_millis(16); // ~60 FPS
 const DOUBLE_CLICK_MS: u128 = 360;
 const DRAG_THRESHOLD_PX: i32 = 5;
+
+fn compute_inside_top(win: WindowInfo, scale: u32) -> bool {
+    let needed_top_px = simulation::TOP_HEIGHT_LOGICAL * (scale.max(1) as i32);
+    win.is_maximized || (win.y - win.monitor_top) < needed_top_px
+}
 
 fn main() {
     let mut cfg = AppConfig::load();
@@ -37,12 +41,12 @@ fn main() {
 
     let mut gpu = GpuRenderer::new();
     let mut sim = Simulation::new(600, cfg.scale, false);
-    let mut fb = FrameBuffer::new(600, 180);
+    let mut fb = FrameBuffer::new(600, 140);
     let mut context_menu = ContextMenu::default();
 
     let mut tracked_win: Option<WindowInfo> = None;
+    let mut tracked_inside_top = false;
     let mut pinned_win_id: Option<u64> = None;
-    let mut last_win_poll = Instant::now() - WINDOW_POLL_INTERVAL;
     let mut last_frame = Instant::now();
 
     // Mouse interaction state
@@ -122,19 +126,15 @@ fn main() {
                     mouse_down = false;
                     if is_dragging {
                         is_dragging = false;
-                        // Check if dropped onto another window!
                         if let Some(drop_win) = overlay.window_at_point(global_x, global_y) {
                             let switched = tracked_win.map(|w| w.id) != Some(drop_win.id);
                             if switched {
                                 overlay.focus_window(drop_win.id);
                                 pinned_win_id = Some(drop_win.id);
+                                let inside = compute_inside_top(drop_win, cfg.scale);
                                 tracked_win = Some(drop_win);
-                                sim.resize_for_window(
-                                    drop_win.width,
-                                    cfg.scale,
-                                    drop_win.is_maximized,
-                                    true,
-                                );
+                                tracked_inside_top = inside;
+                                sim.resize_for_window(drop_win.width, cfg.scale, inside, true);
                             } else {
                                 sim.end_drag();
                             }
@@ -142,7 +142,6 @@ fn main() {
                             sim.end_drag();
                         }
                     } else {
-                        // Click (pet or double-click New Year surprise!)
                         let now = Instant::now();
                         let is_double = last_click_time
                             .map(|t| now.duration_since(t).as_millis() <= DOUBLE_CLICK_MS)
@@ -176,12 +175,10 @@ fn main() {
             break;
         }
 
-        // 3. Poll active window geometry
-        if last_win_poll.elapsed() >= WINDOW_POLL_INTERVAL && !is_dragging {
-            last_win_poll = Instant::now();
+        // 3. Poll active window geometry every frame (60 Hz) so overlay moves with zero lag
+        if !is_dragging {
             let active = overlay.active_window();
             let next_win = if let Some(pin_id) = pinned_win_id {
-                // Keep pinned window until the user explicitly focuses a different window
                 if active.map(|w| w.id) == Some(pin_id) {
                     pinned_win_id = None;
                     active
@@ -197,22 +194,24 @@ fn main() {
 
             match next_win {
                 Some(win) if !win.is_fullscreen && !cfg.paused => {
+                    let inside_top = compute_inside_top(win, cfg.scale);
                     let changed_window = tracked_win.map(|w| w.id) != Some(win.id);
-                    let changed_geom = tracked_win != Some(win);
+                    let changed_geom = tracked_win != Some(win) || tracked_inside_top != inside_top;
                     tracked_win = Some(win);
+                    tracked_inside_top = inside_top;
 
                     if changed_window {
                         context_menu.close();
-                        sim.resize_for_window(win.width, cfg.scale, win.is_maximized, true);
+                        sim.resize_for_window(win.width, cfg.scale, inside_top, true);
                     } else if changed_geom {
-                        sim.resize_for_window(win.width, cfg.scale, win.is_maximized, false);
+                        sim.resize_for_window(win.width, cfg.scale, inside_top, false);
                     }
 
                     let s = cfg.scale.max(1) as i32;
                     let overlay_w = (sim.overlay_w_logical as u32) * (s as u32);
                     let overlay_h = (sim.overlay_h_logical as u32) * (s as u32);
                     let ox = win.x - (sim.win_left_logical.round() as i32) * s;
-                    let oy = if win.is_maximized {
+                    let oy = if inside_top {
                         win.y
                     } else {
                         win.y - (sim.surface_y_logical.round() as i32) * s
@@ -231,16 +230,16 @@ fn main() {
         // 4. Step simulation & render frame
         if let Some(win) = tracked_win {
             if !win.is_fullscreen && !cfg.paused {
-                // Ensure simulation matches current scale if user just changed it
+                let inside_top = tracked_inside_top;
                 let expected_w = (sim.overlay_w_logical as u32) * cfg.scale.max(1);
                 let expected_h = (sim.overlay_h_logical as u32) * cfg.scale.max(1);
                 if fb.width != expected_w || fb.height != expected_h {
-                    sim.resize_for_window(win.width, cfg.scale, win.is_maximized, false);
+                    sim.resize_for_window(win.width, cfg.scale, inside_top, false);
                     let s = cfg.scale.max(1) as i32;
                     let ow = (sim.overlay_w_logical as u32) * (s as u32);
                     let oh = (sim.overlay_h_logical as u32) * (s as u32);
                     let ox = win.x - (sim.win_left_logical.round() as i32) * s;
-                    let oy = if win.is_maximized {
+                    let oy = if inside_top {
                         win.y
                     } else {
                         win.y - (sim.surface_y_logical.round() as i32) * s

@@ -14,6 +14,7 @@ pub struct WindowInfo {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    pub monitor_top: i32,
     pub is_maximized: bool,
     pub is_fullscreen: bool,
 }

@@ -252,17 +252,32 @@ fn draw_sprites_and_ui_onto(
     let snow_top = Rgba(252, 254, 255, 250);
     let snow_mid = Rgba(226, 240, 252, 245);
 
-    // Carried snow mound in front of cat's paws while pushing
-    if matches!(sim.state, CatState::PushingSnow { .. }) && sim.carried_snow > 0.6 {
+    // Growing shaded rolling snowball in front of cat's paws while pushing (caps at MAX_SNOWBALL)
+    if matches!(sim.state, CatState::PushingSnow { .. }) && sim.carried_snow > 0.4 {
         let dir = if sim.facing_right { 1 } else { -1 };
-        let mound_cx = sim.cat_x.round() as i32 + dir * 20;
-        let mound_h = ((sim.carried_snow * 0.4).ceil() as i32).clamp(3, 9);
-        let mound_w = (mound_h + 3).min(11);
-        for dx in -(mound_w / 2)..=(mound_w / 2) {
-            let col_h = (mound_h - dx.abs()).max(1);
-            for dy in 0..col_h {
-                let c = if dy == col_h - 1 { snow_top } else { snow_mid };
-                fb.draw_logical_pixel(mound_cx + dx, surface_y - 1 - dy, s, c);
+        let ratio = (sim.carried_snow / crate::simulation::MAX_SNOWBALL).clamp(0.0, 1.0);
+        let radius = (2.0 + ratio * 6.0).round() as i32; // grows from r=2 up to r=8 (16px diameter)
+        let ball_cx = sim.cat_x.round() as i32 + dir * (16 + radius);
+        let ball_cy = surface_y - radius;
+        let snow_outline = Rgba(148, 178, 210, 235);
+        let snow_shadow = Rgba(196, 220, 244, 248);
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let dist_sq = dx * dx + dy * dy;
+                let r_sq = radius * radius;
+                if dist_sq <= r_sq {
+                    let is_edge = dist_sq >= (radius - 1).max(0) * (radius - 1).max(0) && radius >= 3;
+                    let c = if is_edge {
+                        snow_outline
+                    } else if dx + dy < -radius / 3 {
+                        snow_top
+                    } else if dy > radius / 3 {
+                        snow_shadow
+                    } else {
+                        snow_mid
+                    };
+                    fb.draw_logical_pixel(ball_cx + dx, ball_cy + dy, s, c);
+                }
             }
         }
     }
