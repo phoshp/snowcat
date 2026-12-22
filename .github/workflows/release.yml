@@ -41,11 +41,38 @@ jobs:
           mkdir -p dist
           cp "${{ matrix.bin }}" "dist/${{ matrix.artifact }}"
 
+      - name: Build Windows installer (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) {
+              $isccPath = $candidate
+            } else {
+              choco install innosetup -y --no-progress
+              $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          $version = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.2.0" }
+          & $isccPath "/DMyAppVersion=$version" "/DSourceExe=..\target\release\snowcat.exe" "/DOutputDir=..\dist" "installer\snowcat.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
+
+      - name: Upload Windows installer artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnowCat-Setup-x86_64.exe
+          path: dist/SnowCat-Setup-x86_64.exe
 
   release:
     name: Publish GitHub Release
@@ -63,7 +90,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          cat <<'EOF' > release_notes.md
+          Pure-CPU renderer with single-instance lock, low RAM usage, and full visual effects.
+
+          ### Downloads
+          - **Windows Installer:** `SnowCat-Setup-x86_64.exe`
+          - **Windows Portable:** `snowcat-windows-x86_64.exe`
+          - **Linux (X11/XWayland):** `snowcat-linux-x86_64`
+          EOF
           gh release create "${GITHUB_REF_NAME}" dist/* \
             -R "${GITHUB_REPOSITORY}" \
             --title "${GITHUB_REF_NAME}" \
-            --notes "Pure-CPU renderer with single-instance lock, low RAM usage, and full visual effects."
+            --notes-file release_notes.md
