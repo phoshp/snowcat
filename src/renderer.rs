@@ -241,11 +241,11 @@ fn draw_sprites_and_ui_onto(
         }
     }
 
-    // Pixel Cat + optional Santa Hat
+    // Pixel Cat + optional Santa Hat (offset +2 to place paws flush on surface_y)
     let pose = sim.current_pose();
     let (frame, (hat_ox, hat_oy)) = cat_frame(pose, sim.anim_frame);
     let cat_origin_lx = (sim.cat_x - (CAT_W as f32) * 0.5).round() as i32;
-    let cat_origin_ly = (sim.cat_y - (CAT_H as f32)).round() as i32;
+    let cat_origin_ly = (sim.cat_y - (CAT_H as f32)).round() as i32 + 2;
     let flip_x = !sim.facing_right;
 
     fb.draw_sprite(frame, cat_origin_lx, cat_origin_ly, s, flip_x, &pal, 1.0);

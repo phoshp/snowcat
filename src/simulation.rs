@@ -496,6 +496,31 @@ impl Simulation {
                 } else {
                     self.facing_right = dx > 0.0;
                     self.cat_x += dx.signum() * speed * dt;
+                    // Displace snow directly under the cat's paws and knock flakes downward
+                    let paw_col = (self.cat_x - win_left).round() as isize;
+                    let mut knocked = 0.0f32;
+                    for offset in -3..=3 {
+                        let c = paw_col + offset;
+                        if c >= 0 && (c as usize) < self.snow_columns.len() {
+                            let idx = c as usize;
+                            if self.snow_columns[idx] > 0.25 {
+                                let take = self.snow_columns[idx].min(9.0 * dt);
+                                self.snow_columns[idx] -= take;
+                                knocked += take;
+                            }
+                        }
+                    }
+                    if knocked > 0.05 && fastrand::f32() < dt * 16.0 {
+                        let dir_back = if self.facing_right { -1.0 } else { 1.0 };
+                        self.falling_snow.push(FallingSnow {
+                            x: self.cat_x + (fastrand::f32() - 0.5) * 6.0,
+                            y: self.surface_y_logical - 1.0,
+                            vx: dir_back * (6.0 + fastrand::f32() * 12.0),
+                            vy: 6.0 + fastrand::f32() * 14.0,
+                            size: if fastrand::u8(0..3) == 0 { 2 } else { 1 },
+                            alpha: 0.95,
+                        });
+                    }
                 }
             }
             CatState::PushingSnow { push_dir } => {
