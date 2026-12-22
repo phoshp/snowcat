@@ -52,7 +52,7 @@ impl TrayHandle {
 mod linux_tray {
     use super::*;
     use crate::config::{CatPalette, SnowIntensity};
-    use crate::sprites::{cat_frame, resolve_char, CatPose, CAT_H, CAT_W};
+    use crate::sprites::{cat_frame, recolor_pixel, CatPose};
     use ksni::blocking::TrayMethods;
     use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
     use ksni::{Icon, MenuItem, Tray};
@@ -73,13 +73,12 @@ mod linux_tray {
 
         fn icon_pixmap(&self) -> Vec<Icon> {
             let cfg = self.cfg.lock().map(|g| g.clone()).unwrap_or_default();
-            let pal = cfg.palette.colors();
-            let (rows, _) = cat_frame(CatPose::Sit, 0);
+            let (frame, _) = cat_frame(CatPose::Sit, 0);
             // ARGB32 network byte order (big-endian: A, R, G, B)
-            let mut data = Vec::with_capacity(CAT_W * CAT_H * 4);
-            for row in rows.iter() {
-                for &ch in row.as_bytes() {
-                    let c = resolve_char(ch, &pal);
+            let mut data = Vec::with_capacity(frame.width * frame.height * 4);
+            for y in 0..frame.height {
+                for x in 0..frame.width {
+                    let c = recolor_pixel(frame.pixels[y * frame.width + x], cfg.palette, x, y);
                     data.push(c.3);
                     data.push(c.0);
                     data.push(c.1);
@@ -87,8 +86,8 @@ mod linux_tray {
                 }
             }
             vec![Icon {
-                width: CAT_W as i32,
-                height: CAT_H as i32,
+                width: frame.width as i32,
+                height: frame.height as i32,
                 data,
             }]
         }

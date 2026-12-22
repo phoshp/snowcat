@@ -1,8 +1,9 @@
-use crate::config::AppConfig;
+use crate::config::{AppConfig, CatPalette};
 use crate::menu::ContextMenu;
 use crate::simulation::{CatState, ParticleKind, Simulation};
 use crate::sprites::{
-    cat_frame, resolve_char, Rgba, CAT_H, CAT_W, HEART_SPRITE, SANTA_HAT,
+    cat_frame, recolor_pixel, resolve_accessory_char, Rgba, SpriteFrame, CAT_W, HEART_SPRITE,
+    SANTA_HAT,
 };
 
 /// Software pixel buffer in premultiplied BGRA order (native for both Win32 DIB and X11 32-bit ARGB).
@@ -91,14 +92,40 @@ impl FrameBuffer {
         self.fill_rect(lx * scale, ly * scale, scale, scale, color);
     }
 
-    pub fn draw_sprite(
+    pub fn draw_sprite_frame(
+        &mut self,
+        frame: &SpriteFrame,
+        origin_lx: i32,
+        origin_ly: i32,
+        scale: i32,
+        flip_x: bool,
+        palette: CatPalette,
+    ) {
+        for ry in 0..frame.height {
+            for rx in 0..frame.width {
+                let raw = frame.pixels[ry * frame.width + rx];
+                if raw.3 == 0 {
+                    continue;
+                }
+                let c = recolor_pixel(raw, palette, rx, ry);
+                let draw_rx = if flip_x { frame.width - 1 - rx } else { rx };
+                self.draw_logical_pixel(
+                    origin_lx + draw_rx as i32,
+                    origin_ly + ry as i32,
+                    scale,
+                    c,
+                );
+            }
+        }
+    }
+
+    pub fn draw_accessory(
         &mut self,
         rows: &[&str],
         origin_lx: i32,
         origin_ly: i32,
         scale: i32,
         flip_x: bool,
-        pal: &crate::sprites::PaletteColors,
         alpha_mul: f32,
     ) {
         let a_mul = alpha_mul.clamp(0.0, 1.0);
@@ -106,7 +133,7 @@ impl FrameBuffer {
             let bytes = row.as_bytes();
             let w = bytes.len();
             for (rx, &ch) in bytes.iter().enumerate() {
-                let mut c = resolve_char(ch, pal);
+                let mut c = resolve_accessory_char(ch);
                 if c.3 == 0 {
                     continue;
                 }
@@ -221,17 +248,16 @@ fn draw_sprites_and_ui_onto(
     menu: &ContextMenu,
 ) {
     let s = cfg.scale.max(1) as i32;
-    let pal = cfg.palette.colors();
     let surface_y = sim.surface_y_logical.round() as i32;
     let snow_top = Rgba(252, 254, 255, 250);
     let snow_mid = Rgba(226, 240, 252, 245);
 
-    // Carried snow mound in front of cat's shovel while pushing
+    // Carried snow mound in front of cat's paws while pushing
     if matches!(sim.state, CatState::PushingSnow { .. }) && sim.carried_snow > 0.6 {
         let dir = if sim.facing_right { 1 } else { -1 };
-        let mound_cx = sim.cat_x.round() as i32 + dir * 11;
-        let mound_h = ((sim.carried_snow * 0.35).ceil() as i32).clamp(2, 5);
-        let mound_w = (mound_h + 1).min(5);
+        let mound_cx = sim.cat_x.round() as i32 + dir * 20;
+        let mound_h = ((sim.carried_snow * 0.4).ceil() as i32).clamp(3, 9);
+        let mound_w = (mound_h + 3).min(11);
         for dx in -(mound_w / 2)..=(mound_w / 2) {
             let col_h = (mound_h - dx.abs()).max(1);
             for dy in 0..col_h {
@@ -241,24 +267,42 @@ fn draw_sprites_and_ui_onto(
         }
     }
 
-    // Pixel Cat + optional Santa Hat (offset +2 to place paws flush on surface_y)
+    // PixelLab 48x48 Cat aligned flush onto surface_y via exact frame.bottom_y
     let pose = sim.current_pose();
     let (frame, (hat_ox, hat_oy)) = cat_frame(pose, sim.anim_frame);
     let cat_origin_lx = (sim.cat_x - (CAT_W as f32) * 0.5).round() as i32;
-    let cat_origin_ly = (sim.cat_y - (CAT_H as f32)).round() as i32 + 2;
+    let cat_origin_ly = sim.cat_y.round() as i32 - (frame.bottom_y as i32);
     let flip_x = !sim.facing_right;
 
-    fb.draw_sprite(frame, cat_origin_lx, cat_origin_ly, s, flip_x, &pal, 1.0);
+    fb.draw_sprite_frame(frame, cat_origin_lx, cat_origin_ly, s, flip_x, cfg.palette);
 
     if cfg.santa_hat && pose != crate::sprites::CatPose::Drop {
-        let hat_w = SANTA_HAT[0].len() as i32;
-        let draw_hat_x = if flip_x {
-            cat_origin_lx + (CAT_W as i32) - hat_ox - hat_w
+        let hat_pixel_scale = s * 2;
+        let hat_w_log = (SANTA_HAT[0].len() as i32) * 2;
+        let draw_hat_x_log = if flip_x {
+            cat_origin_lx + (CAT_W as i32) - hat_ox - hat_w_log
         } else {
             cat_origin_lx + hat_ox
         };
-        let draw_hat_y = cat_origin_ly + hat_oy;
-        fb.draw_sprite(&SANTA_HAT, draw_hat_x, draw_hat_y, s, flip_x, &pal, 1.0);
+        let draw_hat_y_log = cat_origin_ly + hat_oy;
+        for (ry, row) in SANTA_HAT.iter().enumerate() {
+            let bytes = row.as_bytes();
+            let w = bytes.len();
+            for (rx, &ch) in bytes.iter().enumerate() {
+                let c = resolve_accessory_char(ch);
+                if c.3 == 0 {
+                    continue;
+                }
+                let draw_rx = if flip_x { w - 1 - rx } else { rx } as i32;
+                fb.fill_rect(
+                    draw_hat_x_log * s + draw_rx * hat_pixel_scale,
+                    draw_hat_y_log * s + (ry as i32) * hat_pixel_scale,
+                    hat_pixel_scale,
+                    hat_pixel_scale,
+                    c,
+                );
+            }
+        }
     }
 
     // Floating particles (Hearts, Zzz, Sparkles)
@@ -268,26 +312,17 @@ fn draw_sprites_and_ui_onto(
         let ly = p.y.round() as i32;
         match p.kind {
             ParticleKind::Heart => {
-                fb.draw_sprite(
-                    &HEART_SPRITE,
-                    lx - 3,
-                    ly - 3,
-                    (s - 1).max(1),
-                    false,
-                    &pal,
-                    fade,
-                );
+                fb.draw_accessory(&HEART_SPRITE, lx - 3, ly - 3, s * 2, false, fade);
             }
             ParticleKind::Zzz => {
                 let a = (fade * 230.0).round() as u8;
                 let c = Rgba(210, 232, 255, a);
-                fb.draw_logical_pixel(lx, ly, s, c);
-                fb.draw_logical_pixel(lx + 1, ly, s, c);
-                fb.draw_logical_pixel(lx + 2, ly, s, c);
-                fb.draw_logical_pixel(lx + 1, ly + 1, s, c);
-                fb.draw_logical_pixel(lx, ly + 2, s, c);
-                fb.draw_logical_pixel(lx + 1, ly + 2, s, c);
-                fb.draw_logical_pixel(lx + 2, ly + 2, s, c);
+                let z = s * 2;
+                let px = lx * s;
+                let py = ly * s;
+                fb.fill_rect(px, py, z * 3, z, c);
+                fb.fill_rect(px + z, py + z, z, z, c);
+                fb.fill_rect(px, py + z * 2, z * 3, z, c);
             }
             ParticleKind::Sparkle => {
                 let a = (fade * 255.0).round() as u8;

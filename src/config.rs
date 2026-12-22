@@ -92,7 +92,7 @@ impl Default for AppConfig {
         Self {
             palette: CatPalette::OrangeTabby,
             snow_intensity: SnowIntensity::Normal,
-            scale: 3,
+            scale: 1,
             santa_hat: true,
             paused: false,
         }

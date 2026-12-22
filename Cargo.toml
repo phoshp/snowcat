@@ -9,6 +9,7 @@ license = "MIT"
 bytemuck = { version = "1", features = ["derive"] }
 directories = "6"
 fastrand = "2"
+png = "0.17"
 pollster = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
