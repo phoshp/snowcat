@@ -101,6 +101,10 @@ pub struct Simulation {
 
     spawn_accum: f32,
     zzz_accum: f32,
+    pet_count: u8,
+    pet_decay_timer: f32,
+    pushes_since_nap: u8,
+    next_nap_duration: f32,
 }
 
 impl Simulation {
@@ -130,6 +134,10 @@ impl Simulation {
             time: 0.0,
             spawn_accum: 0.0,
             zzz_accum: 0.0,
+            pet_count: 0,
+            pet_decay_timer: 0.0,
+            pushes_since_nap: 0,
+            next_nap_duration: 10.0,
         };
         sim.resize_for_window(win_w_px, is_maximized, true);
         sim
@@ -219,23 +227,43 @@ impl Simulation {
         if self.state == CatState::Held || self.state == CatState::ClimbingIn {
             return;
         }
-        self.state = CatState::Happy;
-        self.state_timer = 1.5;
+        let dir = if self.facing_right { 1.0 } else { -1.0 };
+        let head_x = self.cat_x + dir * 8.0;
+        let head_y = self.cat_y - 31.0;
+
+        self.pet_count = self.pet_count.saturating_add(1);
+        self.pet_decay_timer = 5.5;
         self.carried_snow = 0.0;
-        for _ in 0..4 {
+
+        for _ in 0..3 {
             self.particles.push(FloatingParticle {
-                x: self.cat_x + (fastrand::f32() - 0.5) * 14.0,
-                y: self.cat_y - 34.0,
-                vy: -14.0 - fastrand::f32() * 8.0,
+                x: head_x + (fastrand::f32() - 0.5) * 10.0,
+                y: head_y + (fastrand::f32() - 0.5) * 4.0,
+                vy: -14.0 - fastrand::f32() * 7.0,
                 life: 0.0,
-                max_life: 1.1 + fastrand::f32() * 0.4,
+                max_life: 1.0 + fastrand::f32() * 0.35,
                 kind: ParticleKind::Heart,
             });
+        }
+
+        // Petting the cat a lot makes it cozy and sleepy!
+        if self.pet_count >= 4 {
+            self.pet_count = 0;
+            self.next_nap_duration = 12.0 + fastrand::f32() * 5.0;
+            self.state = CatState::Stretching;
+            self.state_timer = 0.9;
+            self.anim_frame = 0;
+        } else {
+            self.state = CatState::Happy;
+            self.state_timer = 1.4;
         }
     }
 
     pub fn trigger_happy_burst(&mut self) {
         self.pet_cat();
+        let dir = if self.facing_right { 1.0 } else { -1.0 };
+        let head_x = self.cat_x + dir * 8.0;
+        let head_y = self.cat_y - 31.0;
         for _ in 0..12 {
             let angle = fastrand::f32() * std::f32::consts::TAU;
             let speed = 16.0 + fastrand::f32() * 24.0;
@@ -250,8 +278,8 @@ impl Simulation {
         }
         for _ in 0..4 {
             self.particles.push(FloatingParticle {
-                x: self.cat_x + (fastrand::f32() - 0.5) * 18.0,
-                y: self.cat_y - 34.0,
+                x: head_x + (fastrand::f32() - 0.5) * 14.0,
+                y: head_y,
                 vy: -18.0 - fastrand::f32() * 10.0,
                 life: 0.0,
                 max_life: 0.9 + fastrand::f32() * 0.4,
@@ -466,6 +494,12 @@ impl Simulation {
 
     fn update_cat(&mut self, dt: f32) {
         self.state_timer -= dt;
+        if self.pet_decay_timer > 0.0 {
+            self.pet_decay_timer -= dt;
+            if self.pet_decay_timer <= 0.0 {
+                self.pet_count = 0;
+            }
+        }
         let win_left = self.win_left_logical;
         let win_right = self.win_left_logical + (self.win_width_logical as f32);
 
@@ -473,57 +507,73 @@ impl Simulation {
             CatState::Held => {}
             CatState::ClimbingIn => {
                 // Climb up from behind the window's top edge with a cute little climb wiggle
-                self.cat_y -= 52.0 * dt;
+                self.cat_y -= 54.0 * dt;
                 self.cat_x += (self.time * 20.0).sin() * 6.0 * dt;
                 self.cat_x = self.cat_x.clamp(win_left + 16.0, win_right - 16.0);
-                if self.cat_y <= self.surface_y_logical - 3.0 {
-                    // Little hop onto the top edge
-                    self.cat_y = self.surface_y_logical - 3.0;
-                    self.cat_vy = 10.0;
+                if self.cat_y <= self.surface_y_logical - 4.0 {
+                    self.cat_y = self.surface_y_logical - 4.0;
+                    self.cat_vy = 18.0;
                     self.state = CatState::Dropping;
                 }
             }
             CatState::Dropping => {
-                self.cat_vy = (self.cat_vy + 95.0 * dt).min(60.0);
+                // Snappy, weighty gravity when dropped!
+                self.cat_vy = (self.cat_vy + 520.0 * dt).min(280.0);
                 self.cat_y += self.cat_vy * dt;
                 if self.cat_y >= self.surface_y_logical {
+                    let impact = self.cat_vy;
                     self.cat_y = self.surface_y_logical;
                     self.cat_vy = 0.0;
                     self.state = CatState::Idle;
-                    self.state_timer = 0.55;
+                    self.state_timer = 0.45;
+                    if impact > 70.0 {
+                        for _ in 0..6 {
+                            self.falling_snow.push(FallingSnow {
+                                x: self.cat_x + (fastrand::f32() - 0.5) * 16.0,
+                                y: self.surface_y_logical - 1.5,
+                                vx: (fastrand::f32() - 0.5) * 28.0,
+                                vy: -12.0 - fastrand::f32() * 16.0,
+                                size: 1,
+                                alpha: 0.95,
+                            });
+                        }
+                    }
                 }
             }
             CatState::Happy => {
                 self.cat_y = self.surface_y_logical;
                 if self.state_timer <= 0.0 {
                     self.state = CatState::Idle;
-                    self.state_timer = 0.5;
+                    self.state_timer = 0.45;
                 }
             }
             CatState::Idle => {
                 self.cat_y = self.surface_y_logical;
                 if self.state_timer <= 0.0 {
-                    if let Some((col, push_dir)) = self.find_deepest_snow_target() {
+                    let ready_for_nap = self.pushes_since_nap >= 3
+                        || (self.pushes_since_nap >= 2 && fastrand::f32() < 0.65);
+                    if ready_for_nap {
+                        self.pushes_since_nap = 0;
+                        self.next_nap_duration = 9.0 + fastrand::f32() * 6.0;
+                        self.state = CatState::Sitting;
+                        self.state_timer = 1.2 + fastrand::f32() * 0.8;
+                    } else if let Some((col, push_dir)) = self.find_deepest_snow_target() {
                         self.state = CatState::WalkingToSnow {
                             target_col: col,
                             push_dir,
                         };
                     } else {
+                        self.next_nap_duration = 9.0 + fastrand::f32() * 6.0;
                         self.state = CatState::Sitting;
-                        self.state_timer = 3.2 + fastrand::f32() * 2.0;
+                        self.state_timer = 1.4 + fastrand::f32() * 1.0;
                     }
                 }
             }
             CatState::Sitting => {
                 self.cat_y = self.surface_y_logical;
-                if let Some((col, push_dir)) = self.find_deepest_snow_target() {
-                    self.state = CatState::WalkingToSnow {
-                        target_col: col,
-                        push_dir,
-                    };
-                } else if self.state_timer <= 0.0 {
+                if self.state_timer <= 0.0 {
                     self.state = CatState::Stretching;
-                    self.state_timer = 1.1;
+                    self.state_timer = 0.9;
                     self.anim_frame = 0;
                 }
             }
@@ -531,29 +581,30 @@ impl Simulation {
                 self.cat_y = self.surface_y_logical;
                 if self.state_timer <= 0.0 {
                     self.state = CatState::Sleeping;
-                    self.state_timer = 6.0;
+                    self.state_timer = self.next_nap_duration.max(9.0);
                     self.zzz_accum = 0.0;
                 }
             }
             CatState::Sleeping => {
                 self.cat_y = self.surface_y_logical;
                 self.zzz_accum += dt;
-                if self.zzz_accum >= 1.4 {
+                if self.zzz_accum >= 1.3 {
                     self.zzz_accum = 0.0;
+                    let dir = if self.facing_right { 1.0 } else { -1.0 };
                     self.particles.push(FloatingParticle {
-                        x: self.cat_x + if self.facing_right { 12.0 } else { -12.0 },
-                        y: self.cat_y - 24.0,
+                        x: self.cat_x + dir * 10.0,
+                        y: self.cat_y - 22.0,
                         vy: -8.0,
                         life: 0.0,
                         max_life: 1.6,
                         kind: ParticleKind::Zzz,
                     });
                 }
-                if let Some((col, push_dir)) = self.find_deepest_snow_target() {
-                    self.state = CatState::WalkingToSnow {
-                        target_col: col,
-                        push_dir,
-                    };
+                // Stay asleep for the full nap unless snow piles up noticeably (> 6.5px)
+                let max_snow = self.snow_columns.iter().copied().fold(0.0f32, f32::max);
+                if self.state_timer <= 0.0 || max_snow > 6.5 {
+                    self.state = CatState::Idle;
+                    self.state_timer = 0.4;
                 }
             }
             CatState::WalkingToSnow {
@@ -724,6 +775,7 @@ impl Simulation {
 
                     self.carried_snow = 0.0;
                     self.snowball_angle = 0.0;
+                    self.pushes_since_nap = self.pushes_since_nap.saturating_add(1);
                     self.state = CatState::Idle;
                     self.state_timer = 0.35 + fastrand::f32() * 0.3;
                 }
@@ -768,7 +820,7 @@ mod tests {
         let mut sim = Simulation::new(360, false);
         let mut saw_push = false;
         let mut saw_launched_ball = false;
-        for _ in 0..(14 * 60) {
+        for _ in 0..(22 * 60) {
             sim.step(1.0 / 60.0);
             if matches!(sim.state, CatState::PushingSnow { .. }) {
                 saw_push = true;
@@ -782,6 +834,21 @@ mod tests {
             saw_launched_ball,
             "cat should launch a rolling snowball off the edge"
         );
+    }
+
+    #[test]
+    fn repeated_petting_puts_cat_to_sleep() {
+        let mut sim = Simulation::new(300, false);
+        sim.cat_y = sim.surface_y_logical;
+        sim.state = CatState::Idle;
+        for _ in 0..4 {
+            sim.pet_cat();
+        }
+        assert_eq!(sim.state, CatState::Stretching);
+        for _ in 0..70 {
+            sim.step(1.0 / 60.0);
+        }
+        assert_eq!(sim.state, CatState::Sleeping);
     }
 
     #[test]

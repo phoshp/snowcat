@@ -356,7 +356,12 @@ fn draw_sprites_and_ui_onto(
     // 3. PixelLab 48x48 Cat (clipped at surface_y while climbing up from behind the window!)
     let pose = sim.current_pose();
     let frame = cat_frame(pose, sim.anim_frame);
-    let cat_origin_x = (sim.cat_x - (CAT_W as f32) * 0.5).round() as i32;
+    let sway = if sim.state == CatState::Held {
+        (sim.time * 9.5).sin() * 1.8
+    } else {
+        0.0
+    };
+    let cat_origin_x = (sim.cat_x + sway - (CAT_W as f32) * 0.5).round() as i32;
     let cat_origin_y = sim.cat_y.round() as i32 - (frame.bottom_y as i32);
     let flip_x = !sim.facing_right;
     let clip_y = if sim.state == CatState::ClimbingIn {
