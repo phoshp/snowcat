@@ -6,6 +6,7 @@ mod menu;
 mod platform;
 mod renderer;
 mod simulation;
+mod single_instance;
 mod sprites;
 mod tray;
 
@@ -43,6 +44,10 @@ fn save_window_snow(
 }
 
 fn main() {
+    let Some(_instance_guard) = single_instance::acquire() else {
+        return;
+    };
+
     let mut cfg = AppConfig::load();
     autostart::sync(cfg.autostart);
     let tray = TrayHandle::spawn(&cfg);
