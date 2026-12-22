@@ -199,6 +199,23 @@ impl Simulation {
         self.carried_snow = 0.0;
     }
 
+    /// Restores a previously saved snow heightmap for a window, resampling smoothly if resized.
+    pub fn restore_snow(&mut self, saved: &[f32]) {
+        if saved.is_empty() || self.snow_columns.is_empty() {
+            return;
+        }
+        let dst_len = self.snow_columns.len();
+        let src_len = saved.len();
+        if dst_len == src_len {
+            self.snow_columns.copy_from_slice(saved);
+        } else {
+            for i in 0..dst_len {
+                let src_idx = (i * src_len / dst_len).min(src_len - 1);
+                self.snow_columns[i] = saved[src_idx].clamp(0.0, MAX_SNOW_HEIGHT);
+            }
+        }
+    }
+
     /// Current pushed snowball radius & center position `(x, y, radius)` if actively pushing.
     pub fn active_snowball(&self) -> Option<(f32, f32, f32)> {
         if !matches!(self.state, CatState::PushingSnow { .. }) || self.carried_snow <= 0.4 {
@@ -887,5 +904,21 @@ mod tests {
             fb.data.iter().any(|&b| b != 0),
             "rendered frame should have visible pixels"
         );
+    }
+
+    #[test]
+    fn restore_snow_preserves_and_resamples_levels() {
+        let mut sim = Simulation::new(300, false);
+        sim.snow_columns[50] = 9.5;
+        let saved = sim.snow_columns.clone();
+
+        // Switch to another window (resets snow)
+        sim.resize_for_window(500, false, true);
+        assert_eq!(sim.snow_columns[50], 0.0);
+
+        // Switch back to original window (even if resized slightly)
+        sim.resize_for_window(300, false, true);
+        sim.restore_snow(&saved);
+        assert!((sim.snow_columns[50] - 9.5).abs() < 1e-4);
     }
 }

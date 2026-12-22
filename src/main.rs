@@ -15,6 +15,7 @@ use menu::{ContextMenu, MenuAction};
 use platform::{create_overlay, OverlayEvent, WindowInfo};
 use renderer::{render_scene, FrameBuffer};
 use simulation::Simulation;
+use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 use tray::TrayHandle;
@@ -22,9 +23,25 @@ use tray::TrayHandle;
 const FRAME_TIME: Duration = Duration::from_millis(16); // ~60 FPS
 const DOUBLE_CLICK_MS: u128 = 360;
 const DRAG_THRESHOLD_PX: i32 = 5;
+const MAX_SAVED_WINDOWS: usize = 64;
 
 fn compute_inside_top(win: WindowInfo) -> bool {
     win.is_maximized || (win.y - win.monitor_top) < simulation::TOP_HEIGHT_LOGICAL
+}
+
+fn save_window_snow(
+    snow_memory: &mut HashMap<u64, Vec<f32>>,
+    tracked_win: Option<WindowInfo>,
+    sim: &Simulation,
+) {
+    if let Some(prev) = tracked_win {
+        if snow_memory.len() >= MAX_SAVED_WINDOWS && !snow_memory.contains_key(&prev.id) {
+            if let Some(&oldest_key) = snow_memory.keys().next() {
+                snow_memory.remove(&oldest_key);
+            }
+        }
+        snow_memory.insert(prev.id, sim.snow_columns.clone());
+    }
 }
 
 fn main() {
@@ -46,6 +63,7 @@ fn main() {
     let mut tracked_win: Option<WindowInfo> = None;
     let mut tracked_inside_top = false;
     let mut pinned_win_id: Option<u64> = None;
+    let mut snow_memory: HashMap<u64, Vec<f32>> = HashMap::new();
     let mut last_frame = Instant::now();
 
     // Mouse interaction state
@@ -63,7 +81,7 @@ fn main() {
 
         // 1. Process system tray actions
         for action in tray.poll_actions() {
-            if apply_menu_action(action, &mut cfg, &mut sim, &tray) {
+            if apply_menu_action(action, &mut cfg, &mut sim, &tray, tracked_win, &mut snow_memory) {
                 running = false;
             }
             if context_menu.open {
@@ -103,7 +121,14 @@ fn main() {
                 } => {
                     if context_menu.open {
                         if let Some(action) = context_menu.click(local_x, local_y) {
-                            if apply_menu_action(action, &mut cfg, &mut sim, &tray) {
+                            if apply_menu_action(
+                                action,
+                                &mut cfg,
+                                &mut sim,
+                                &tray,
+                                tracked_win,
+                                &mut snow_memory,
+                            ) {
                                 running = false;
                             }
                         }
@@ -128,12 +153,16 @@ fn main() {
                         if let Some(drop_win) = overlay.window_at_point(global_x, global_y) {
                             let switched = tracked_win.map(|w| w.id) != Some(drop_win.id);
                             if switched {
+                                save_window_snow(&mut snow_memory, tracked_win, &sim);
                                 overlay.focus_window(drop_win.id);
                                 pinned_win_id = Some(drop_win.id);
                                 let inside = compute_inside_top(drop_win);
                                 tracked_win = Some(drop_win);
                                 tracked_inside_top = inside;
                                 sim.resize_for_window(drop_win.width, inside, true);
+                                if let Some(saved) = snow_memory.get(&drop_win.id) {
+                                    sim.restore_snow(saved);
+                                }
                             } else {
                                 sim.end_drag();
                             }
@@ -193,15 +222,20 @@ fn main() {
                     let inside_top = compute_inside_top(win);
                     let changed_window = tracked_win.map(|w| w.id) != Some(win.id);
                     let changed_geom = tracked_win != Some(win) || tracked_inside_top != inside_top;
-                    tracked_win = Some(win);
-                    tracked_inside_top = inside_top;
 
                     if changed_window {
+                        save_window_snow(&mut snow_memory, tracked_win, &sim);
                         context_menu.close();
                         sim.resize_for_window(win.width, inside_top, true);
+                        if let Some(saved) = snow_memory.get(&win.id) {
+                            sim.restore_snow(saved);
+                        }
                     } else if changed_geom {
                         sim.resize_for_window(win.width, inside_top, false);
                     }
+
+                    tracked_win = Some(win);
+                    tracked_inside_top = inside_top;
 
                     let overlay_w = sim.overlay_w_logical as u32;
                     let overlay_h = sim.overlay_h_logical as u32;
@@ -216,6 +250,7 @@ fn main() {
                     overlay.set_visible(true);
                 }
                 _ => {
+                    save_window_snow(&mut snow_memory, tracked_win, &sim);
                     tracked_win = None;
                     overlay.set_visible(false);
                 }
@@ -254,11 +289,18 @@ fn apply_menu_action(
     cfg: &mut AppConfig,
     sim: &mut Simulation,
     tray: &TrayHandle,
+    tracked_win: Option<WindowInfo>,
+    snow_memory: &mut HashMap<u64, Vec<f32>>,
 ) -> bool {
     match action {
         MenuAction::CyclePalette => cfg.palette = cfg.palette.next(),
         MenuAction::SetPalette(p) => cfg.palette = p,
-        MenuAction::ClearSnowNow => sim.clear_snow(),
+        MenuAction::ClearSnowNow => {
+            sim.clear_snow();
+            if let Some(w) = tracked_win {
+                snow_memory.remove(&w.id);
+            }
+        }
         MenuAction::TogglePause => cfg.paused = !cfg.paused,
         MenuAction::Quit => return true,
     }
