@@ -3,7 +3,7 @@ use crate::sprites::{CatPose, CAT_H, CAT_W};
 
 /// Fixed 1x logical pixel metrics for the 48x48 PixelLab cat.
 pub const MAX_SNOW_HEIGHT: f32 = 14.0;
-pub const MAX_SNOWBALL: f32 = 16.0;
+pub const MAX_SNOWBALL: f32 = 24.0;
 pub const SIDE_MARGIN_LOGICAL: i32 = 28;
 pub const TOP_HEIGHT_LOGICAL: i32 = 56;
 pub const TITLEBAR_BOTTOM_LOGICAL: i32 = 46;
@@ -40,6 +40,8 @@ pub struct RollingSnowball {
     pub angle: f32,
     pub angular_vel: f32,
     pub alpha: f32,
+    /// When `Some(t)`, counts down to 0 and shatters into mini-chunks + snow burst!
+    pub shatter_timer: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -502,22 +504,71 @@ impl Simulation {
         let max_x = (self.overlay_w_logical as f32) + 10.0;
         let surface_y = self.surface_y_logical;
         let mut trail: Vec<FallingSnow> = Vec::new();
+        let mut mini_chunks: Vec<RollingSnowball> = Vec::new();
+        let mut burst_sparkles: Vec<FloatingParticle> = Vec::new();
 
         self.launched_snowballs.retain_mut(|b| {
-            b.vy += 120.0 * dt;
+            b.vy += 125.0 * dt;
             b.x += b.vx * dt;
             b.y += b.vy * dt;
             b.angle += b.angular_vel * dt;
             b.vx *= 0.985;
-            if b.y > surface_y + 8.0 {
-                b.alpha -= dt * 1.6;
+
+            if let Some(ref mut t) = b.shatter_timer {
+                *t -= dt;
+                if *t <= 0.0 {
+                    // Shatter into 3-5 mini tumbling snow chunks + lush snow spray + icy sparkles!
+                    let n_mini = (3 + ((b.radius / 3.0) as usize)).min(5);
+                    for _ in 0..n_mini {
+                        let a = fastrand::f32() * std::f32::consts::TAU;
+                        let spd = 14.0 + fastrand::f32() * 22.0;
+                        mini_chunks.push(RollingSnowball {
+                            x: b.x + a.cos() * (b.radius * 0.4),
+                            y: b.y + a.sin() * (b.radius * 0.4),
+                            vx: b.vx * 0.65 + a.cos() * spd,
+                            vy: b.vy * 0.55 + a.sin() * spd - 8.0,
+                            radius: (b.radius * (0.32 + fastrand::f32() * 0.18)).clamp(1.8, 3.4),
+                            angle: fastrand::f32() * std::f32::consts::TAU,
+                            angular_vel: (fastrand::f32() - 0.5) * 18.0,
+                            alpha: 0.95,
+                            shatter_timer: None,
+                        });
+                    }
+                    let n_flakes = ((b.radius * 4.5).ceil() as usize).clamp(18, 36);
+                    for _ in 0..n_flakes {
+                        let a = fastrand::f32() * std::f32::consts::TAU;
+                        let spd = 12.0 + fastrand::f32() * 32.0;
+                        trail.push(FallingSnow {
+                            x: b.x + (fastrand::f32() - 0.5) * b.radius * 1.2,
+                            y: b.y + (fastrand::f32() - 0.5) * b.radius * 1.2,
+                            vx: b.vx * 0.45 + a.cos() * spd,
+                            vy: b.vy * 0.45 + a.sin() * spd - 6.0,
+                            size: if fastrand::u8(0..2) == 0 { 2 } else { 1 },
+                            alpha: 1.0,
+                        });
+                    }
+                    for _ in 0..3 {
+                        burst_sparkles.push(FloatingParticle {
+                            x: b.x + (fastrand::f32() - 0.5) * b.radius * 1.4,
+                            y: b.y + (fastrand::f32() - 0.5) * b.radius,
+                            vy: -6.0 - fastrand::f32() * 10.0,
+                            life: 0.0,
+                            max_life: 0.45 + fastrand::f32() * 0.25,
+                            kind: ParticleKind::Sparkle,
+                        });
+                    }
+                    return false;
+                }
             }
-            // Trail tiny snow flakes behind the tumbling snowball
-            if fastrand::f32() < dt * 24.0 && b.alpha > 0.25 {
+
+            if b.y > surface_y + 6.0 {
+                b.alpha -= dt * 1.8;
+            }
+            if fastrand::f32() < dt * 26.0 && b.alpha > 0.2 {
                 trail.push(FallingSnow {
                     x: b.x + (fastrand::f32() - 0.5) * b.radius,
                     y: b.y + (fastrand::f32() - 0.5) * b.radius,
-                    vx: -b.vx * 0.25 + (fastrand::f32() - 0.5) * 10.0,
+                    vx: -b.vx * 0.25 + (fastrand::f32() - 0.5) * 12.0,
                     vy: -6.0 + fastrand::f32() * 12.0,
                     size: 1,
                     alpha: b.alpha * 0.9,
@@ -525,7 +576,10 @@ impl Simulation {
             }
             b.alpha > 0.03 && b.y < max_y && b.x > -10.0 && b.x < max_x
         });
+
+        self.launched_snowballs.extend(mini_chunks);
         self.falling_snow.extend(trail);
+        self.particles.extend(burst_sparkles);
     }
 
     fn update_particles(&mut self, dt: f32) {
@@ -756,16 +810,17 @@ impl Simulation {
                     }
                 }
 
-                // Grow snowball up to MAX_SNOWBALL and roll it at physically accurate angular speed
+                // Grow snowball gradually up to MAX_SNOWBALL; overflow bursts into extra snow spray!
+                let raw_gain = scooped * 0.14;
+                let capped_gain = raw_gain.min(6.5 * dt);
                 let prev = self.carried_snow;
-                self.carried_snow = (self.carried_snow + scooped * 0.45).min(MAX_SNOWBALL);
-                let overflow = ((prev + scooped * 0.45) - MAX_SNOWBALL).max(0.0);
+                self.carried_snow = (self.carried_snow + capped_gain).min(MAX_SNOWBALL);
+                let overflow = ((prev + raw_gain) - MAX_SNOWBALL).max(0.0);
 
                 if let Some((ball_x, ball_y, radius)) = self.active_snowball() {
                     self.snowball_angle += dir_f * speed * dt / radius.max(2.0);
 
                     if overflow > 0.02 {
-                        // Excess snow bursts directly from the rolling snowball's rim/contact point!
                         let extra = ((overflow * 5.0).ceil() as usize).clamp(1, 5);
                         for _ in 0..extra {
                             let a = fastrand::f32() * std::f32::consts::TAU;
@@ -780,7 +835,6 @@ impl Simulation {
                             });
                         }
                     } else if fastrand::f32() < dt * 10.0 {
-                        // Subtle snow spray at the front contact point of the rolling snowball
                         self.falling_snow.push(FallingSnow {
                             x: ball_x + dir_f * radius * 0.7,
                             y: self.surface_y_logical - 1.5,
@@ -804,11 +858,11 @@ impl Simulation {
                     };
                     for idx in edge_range {
                         self.carried_snow =
-                            (self.carried_snow + self.snow_columns[idx] * 0.25).min(MAX_SNOWBALL);
+                            (self.carried_snow + self.snow_columns[idx] * 0.12).min(MAX_SNOWBALL);
                         self.snow_columns[idx] = 0.0;
                     }
 
-                    // Launch the rolling snowball off the edge so it spins and tumbles down!
+                    // Launch the rolling snowball off the edge — it tips over and shatters mid-air!
                     let ratio = (self.carried_snow / MAX_SNOWBALL).clamp(0.0, 1.0);
                     let radius = 2.5 + ratio * 5.5;
                     let (launch_x, launch_vx, launch_vy, ang_vel) = if self.is_maximized {
@@ -833,10 +887,12 @@ impl Simulation {
                             angle: self.snowball_angle,
                             angular_vel: ang_vel,
                             alpha: 1.0,
+                            shatter_timer: Some(0.14),
                         });
                     }
 
-                    let chunks = ((self.carried_snow * 1.4).ceil() as usize).clamp(6, 20);
+                    // Immediate shove-off snow puff at the corner
+                    let chunks = ((self.carried_snow * 0.9).ceil() as usize).clamp(6, 16);
                     for _ in 0..chunks {
                         self.falling_snow.push(FallingSnow {
                             x: launch_x + (fastrand::f32() - 0.5) * radius * 1.4,
