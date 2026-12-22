@@ -204,16 +204,20 @@ pub fn cat_frame(pose: CatPose, frame_idx: usize) -> (&'static SpriteFrame, (i32
     let bank = sprite_bank();
     // Returns (frame, (santa_hat_x, santa_hat_y)) in 48x48 coordinates (facing right).
     match pose {
-        CatPose::Walk => (&bank.walk[frame_idx % bank.walk.len()], (24, -1)),
-        CatPose::Push => (&bank.push[frame_idx % bank.push.len()], (25, 1)),
-        CatPose::Idle | CatPose::Sit => (&bank.idle[frame_idx % bank.idle.len()], (24, -1)),
-        CatPose::Stretch | CatPose::Sleep => (&bank.sleep[frame_idx % bank.sleep.len()], (24, 1)),
+        CatPose::Walk => (&bank.walk[frame_idx % bank.walk.len()], (22, 3)),
+        CatPose::Push => (&bank.push[frame_idx % bank.push.len()], (23, 6)),
+        CatPose::Idle | CatPose::Sit => (&bank.idle[frame_idx % bank.idle.len()], (22, 3)),
+        CatPose::Stretch | CatPose::Sleep => {
+            let i = frame_idx % bank.sleep.len();
+            let hy = if i >= 2 { 12 } else { 5 };
+            (&bank.sleep[i], (23, hy))
+        }
         CatPose::Happy => {
             let i = frame_idx % bank.happy.len();
-            let hy = if i == 1 || i == 2 { -2 } else { -1 };
-            (&bank.happy[i], (24, hy))
+            let hy = if i == 1 || i == 2 { 1 } else { 3 };
+            (&bank.happy[i], (22, hy))
         }
-        CatPose::Held | CatPose::Drop => (&bank.held[frame_idx % bank.held.len()], (24, -1)),
+        CatPose::Held | CatPose::Drop => (&bank.held[frame_idx % bank.held.len()], (22, 3)),
     }
 }
 
