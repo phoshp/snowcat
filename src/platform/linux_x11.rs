@@ -11,16 +11,21 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
+const MIN_WINDOW_WIDTH: i32 = 320;
+const MIN_WINDOW_HEIGHT: i32 = 200;
+
 struct Atoms {
     net_active_window: Atom,
     net_client_list_stacking: Atom,
     net_frame_extents: Atom,
+    gtk_frame_extents: Atom,
+    wm_transient_for: Atom,
     net_wm_state: Atom,
     net_wm_state_fullscreen: Atom,
     net_wm_state_max_vert: Atom,
     net_wm_window_type: Atom,
-    net_wm_window_type_desktop: Atom,
-    net_wm_window_type_dock: Atom,
+    net_wm_window_type_normal: Atom,
+    ignored_types: Vec<Atom>,
 }
 
 impl Atoms {
@@ -32,16 +37,38 @@ impl Atoms {
                 .map_err(|e| format!("intern_atom reply({name}) failed: {e}"))
                 .map(|r| r.atom)
         };
+        let ignored_names = [
+            "_NET_WM_WINDOW_TYPE_DESKTOP",
+            "_NET_WM_WINDOW_TYPE_DOCK",
+            "_NET_WM_WINDOW_TYPE_TOOLBAR",
+            "_NET_WM_WINDOW_TYPE_MENU",
+            "_NET_WM_WINDOW_TYPE_UTILITY",
+            "_NET_WM_WINDOW_TYPE_SPLASH",
+            "_NET_WM_WINDOW_TYPE_DIALOG",
+            "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
+            "_NET_WM_WINDOW_TYPE_POPUP_MENU",
+            "_NET_WM_WINDOW_TYPE_TOOLTIP",
+            "_NET_WM_WINDOW_TYPE_NOTIFICATION",
+            "_NET_WM_WINDOW_TYPE_COMBO",
+            "_NET_WM_WINDOW_TYPE_DND",
+        ];
+        let mut ignored_types = Vec::with_capacity(ignored_names.len());
+        for name in ignored_names {
+            ignored_types.push(get(name)?);
+        }
+
         Ok(Self {
             net_active_window: get("_NET_ACTIVE_WINDOW")?,
             net_client_list_stacking: get("_NET_CLIENT_LIST_STACKING")?,
             net_frame_extents: get("_NET_FRAME_EXTENTS")?,
+            gtk_frame_extents: get("_GTK_FRAME_EXTENTS")?,
+            wm_transient_for: get("WM_TRANSIENT_FOR")?,
             net_wm_state: get("_NET_WM_STATE")?,
             net_wm_state_fullscreen: get("_NET_WM_STATE_FULLSCREEN")?,
             net_wm_state_max_vert: get("_NET_WM_STATE_MAXIMIZED_VERT")?,
             net_wm_window_type: get("_NET_WM_WINDOW_TYPE")?,
-            net_wm_window_type_desktop: get("_NET_WM_WINDOW_TYPE_DESKTOP")?,
-            net_wm_window_type_dock: get("_NET_WM_WINDOW_TYPE_DOCK")?,
+            net_wm_window_type_normal: get("_NET_WM_WINDOW_TYPE_NORMAL")?,
+            ignored_types,
         })
     }
 }
@@ -68,9 +95,8 @@ impl X11Overlay {
         let screen = &conn.setup().roots[screen_num];
         let root = screen.root;
 
-        // Find a 32-bit TrueColor visual for alpha transparency
-        let (depth, visual_id) = find_argb_visual(screen)
-            .unwrap_or((screen.root_depth, screen.root_visual));
+        let (depth, visual_id) =
+            find_argb_visual(screen).unwrap_or((screen.root_depth, screen.root_visual));
 
         let colormap = conn
             .generate_id()
@@ -82,9 +108,8 @@ impl X11Overlay {
             .generate_id()
             .map_err(|e| format!("generate_id window failed: {e}"))?;
 
-        let event_mask = EventMask::BUTTON_PRESS
-            | EventMask::BUTTON_RELEASE
-            | EventMask::POINTER_MOTION;
+        let event_mask =
+            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
 
         let win_aux = CreateWindowAux::new()
             .background_pixel(0)
@@ -116,7 +141,6 @@ impl X11Overlay {
 
         let atoms = Atoms::intern(&conn)?;
 
-        // Start fully click-through until cat bounds are provided
         let _ = conn.shape_rectangles(
             shape::SO::SET,
             shape::SK::INPUT,
@@ -152,19 +176,28 @@ impl X11Overlay {
         let Ok(reply) = cookie.reply() else {
             return Vec::new();
         };
-        reply
-            .value32()
-            .map(|iter| iter.collect())
-            .unwrap_or_default()
+        reply.value32().map(|iter| iter.collect()).unwrap_or_default()
     }
 
     fn is_ignored_window(&self, win: Window) -> bool {
         if win == 0 || win == self.root || win == self.overlay_win {
             return true;
         }
+        // Ignore transient popups / modal dialogs
+        let transient = self.get_u32_prop(win, self.atoms.wm_transient_for);
+        if transient.first().copied().unwrap_or(0) != 0 {
+            return true;
+        }
         let types = self.get_u32_prop(win, self.atoms.net_wm_window_type);
-        types.contains(&self.atoms.net_wm_window_type_desktop)
-            || types.contains(&self.atoms.net_wm_window_type_dock)
+        if !types.is_empty() {
+            if types.iter().any(|t| self.atoms.ignored_types.contains(t)) {
+                return true;
+            }
+            if !types.contains(&self.atoms.net_wm_window_type_normal) {
+                return true;
+            }
+        }
+        false
     }
 
     fn inspect_window(&self, win: Window) -> Option<WindowInfo> {
@@ -183,31 +216,52 @@ impl X11Overlay {
             .reply()
             .ok()?;
 
-        // Adjust for WM reparented titlebar / border frame extents if present
-        let extents = self.get_u32_prop(win, self.atoms.net_frame_extents);
-        let (ext_l, ext_r, ext_t, ext_b) = if extents.len() >= 4 {
+        // Handle CSD invisible shadow margins (_GTK_FRAME_EXTENTS) vs WM-reparented frames (_NET_FRAME_EXTENTS)
+        let gtk_ext = self.get_u32_prop(win, self.atoms.gtk_frame_extents);
+        let net_ext = self.get_u32_prop(win, self.atoms.net_frame_extents);
+
+        let (x, y, width, height) = if gtk_ext.len() >= 4 {
+            let (gl, gr, gt, gb) = (
+                gtk_ext[0] as i32,
+                gtk_ext[1] as i32,
+                gtk_ext[2] as i32,
+                gtk_ext[3] as i32,
+            );
             (
-                extents[0] as i32,
-                extents[1] as i32,
-                extents[2] as i32,
-                extents[3] as i32,
+                (trans.dst_x as i32) + gl,
+                (trans.dst_y as i32) + gt,
+                (geom.width as i32) - gl - gr,
+                (geom.height as i32) - gt - gb,
+            )
+        } else if net_ext.len() >= 4 {
+            let (nl, nr, nt, nb) = (
+                net_ext[0] as i32,
+                net_ext[1] as i32,
+                net_ext[2] as i32,
+                net_ext[3] as i32,
+            );
+            (
+                (trans.dst_x as i32) - nl,
+                (trans.dst_y as i32) - nt,
+                (geom.width as i32) + nl + nr,
+                (geom.height as i32) + nt + nb,
             )
         } else {
-            (0, 0, 0, 0)
+            (
+                trans.dst_x as i32,
+                trans.dst_y as i32,
+                geom.width as i32,
+                geom.height as i32,
+            )
         };
 
-        let x = (trans.dst_x as i32) - ext_l;
-        let y = (trans.dst_y as i32) - ext_t;
-        let width = (geom.width as i32) + ext_l + ext_r;
-        let height = (geom.height as i32) + ext_t + ext_b;
-
-        if width < 60 || height < 40 {
+        if width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT {
             return None;
         }
 
         let states = self.get_u32_prop(win, self.atoms.net_wm_state);
         let is_fullscreen = states.contains(&self.atoms.net_wm_state_fullscreen);
-        let is_maximized = states.contains(&self.atoms.net_wm_state_max_vert) || y <= 4;
+        let is_maximized = states.contains(&self.atoms.net_wm_state_max_vert) && y <= 4;
 
         Some(WindowInfo {
             id: win as u64,
@@ -338,7 +392,6 @@ impl PlatformOverlay for X11Overlay {
         if !self.visible || fb.width == 0 || fb.height == 0 {
             return;
         }
-        // Send image in horizontal strips so we never exceed X11 max request size on ultrawide monitors
         let stride = (fb.width as usize) * 4;
         let strip_h = (65536 / stride.max(4)).clamp(1, 32) as u32;
         let mut row = 0u32;

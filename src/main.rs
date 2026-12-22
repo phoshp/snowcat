@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod config;
+mod gpu_renderer;
 mod menu;
 mod platform;
 mod renderer;
@@ -9,6 +10,7 @@ mod sprites;
 mod tray;
 
 use config::AppConfig;
+use gpu_renderer::GpuRenderer;
 use menu::{ContextMenu, MenuAction};
 use platform::{create_overlay, OverlayEvent, WindowInfo};
 use renderer::{render_scene, FrameBuffer};
@@ -33,6 +35,7 @@ fn main() {
         }
     };
 
+    let mut gpu = GpuRenderer::new();
     let mut sim = Simulation::new(600, cfg.scale, false);
     let mut fb = FrameBuffer::new(600, 180);
     let mut context_menu = ContextMenu::default();
@@ -219,6 +222,7 @@ fn main() {
                     overlay.set_visible(true);
                 }
                 _ => {
+                    tracked_win = None;
                     overlay.set_visible(false);
                 }
             }
@@ -245,7 +249,11 @@ fn main() {
                 }
 
                 sim.step(dt, &cfg);
-                render_scene(&mut fb, &sim, &cfg, &context_menu);
+                if let Some(ref mut gpu_ren) = gpu {
+                    gpu_ren.render(&mut fb, &sim, &cfg, &context_menu);
+                } else {
+                    render_scene(&mut fb, &sim, &cfg, &context_menu);
+                }
 
                 let mut interactive = vec![sim.cat_bounds_px(cfg.scale)];
                 if let Some(m) = context_menu.bounds() {

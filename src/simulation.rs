@@ -4,18 +4,18 @@ use crate::sprites::{CatPose, CAT_H, CAT_W};
 
 /// Logical pixel size of one snow column (in unscaled pixels; rendered at `scale`).
 pub const MAX_SNOW_HEIGHT: f32 = 12.0;
-pub const SIDE_MARGIN_LOGICAL: i32 = 28;
-pub const TOP_HEIGHT_LOGICAL: i32 = 44;
-pub const BOTTOM_DROP_LOGICAL: i32 = 28;
+pub const SIDE_MARGIN_LOGICAL: i32 = 14;
+pub const TOP_HEIGHT_LOGICAL: i32 = 46;
+pub const BOTTOM_DROP_LOGICAL: i32 = 24;
 
 #[derive(Debug, Clone)]
 pub struct Snowflake {
-    pub x: f32,      // logical pixels relative to overlay left
-    pub y: f32,      // logical pixels relative to overlay top
-    pub vy: f32,     // falling speed (logical px / sec)
+    pub x: f32, // logical pixels relative to overlay left
+    pub y: f32, // logical pixels relative to overlay top
+    pub vy: f32,
     pub drift_phase: f32,
     pub drift_amp: f32,
-    pub size: u8,    // 1 or 2 logical pixels
+    pub size: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +50,7 @@ pub enum CatState {
     Dropping,
     Idle,
     Sitting,
+    Stretching,
     Sleeping,
     WalkingToSnow { target_col: usize, push_dir: i8 },
     PushingSnow { push_dir: i8 },
@@ -58,24 +59,18 @@ pub enum CatState {
 }
 
 pub struct Simulation {
-    /// Width of the tracked window's top edge in logical pixels.
     pub win_width_logical: usize,
-    /// Overlay dimensions in logical pixels.
     pub overlay_w_logical: usize,
     pub overlay_h_logical: usize,
-    /// Left X of the window top edge inside the overlay (logical pixels).
     pub win_left_logical: f32,
-    /// Y coordinate of the window top edge (snow ground line) inside the overlay.
     pub surface_y_logical: f32,
     pub is_maximized: bool,
 
-    /// Snow height per logical-pixel column across `0..win_width_logical`.
     pub snow_columns: Vec<f32>,
     pub snowflakes: Vec<Snowflake>,
     pub falling_snow: Vec<FallingSnow>,
     pub particles: Vec<FloatingParticle>,
 
-    /// Cat center X (logical pixels inside overlay) and feet Y.
     pub cat_x: f32,
     pub cat_y: f32,
     pub cat_vy: f32,
@@ -85,10 +80,10 @@ pub struct Simulation {
     pub anim_timer: f32,
     pub anim_frame: usize,
     pub carried_snow: f32,
+    pub time: f32,
 
     spawn_accum: f32,
     zzz_accum: f32,
-    time: f32,
 }
 
 impl Simulation {
@@ -113,9 +108,9 @@ impl Simulation {
             anim_timer: 0.0,
             anim_frame: 0,
             carried_snow: 0.0,
+            time: 0.0,
             spawn_accum: 0.0,
             zzz_accum: 0.0,
-            time: 0.0,
         };
         sim.resize_for_window(win_w_px, scale, is_maximized, true);
         sim
@@ -131,8 +126,8 @@ impl Simulation {
         let scale = scale.max(1) as i32;
         let win_w_log = (win_w_px.max(64) / scale).max(24) as usize;
         let margin = if is_maximized { 0 } else { SIDE_MARGIN_LOGICAL };
-        let top_h = if is_maximized { 20 } else { TOP_HEIGHT_LOGICAL };
-        let bottom_h = if is_maximized { 18 } else { BOTTOM_DROP_LOGICAL };
+        let top_h = if is_maximized { 22 } else { TOP_HEIGHT_LOGICAL };
+        let bottom_h = if is_maximized { 16 } else { BOTTOM_DROP_LOGICAL };
 
         self.is_maximized = is_maximized;
         self.win_width_logical = win_w_log;
@@ -146,16 +141,15 @@ impl Simulation {
             self.snowflakes.clear();
             self.falling_snow.clear();
             self.carried_snow = 0.0;
-            // Start cat dropping in from above onto a nice spot on the new window!
             self.cat_x = self.win_left_logical + (win_w_log as f32) * 0.5;
-            self.cat_y = (self.surface_y_logical - 26.0).max(4.0);
+            self.cat_y = (self.surface_y_logical - 28.0).max(6.0);
             self.cat_vy = 0.0;
             self.state = CatState::Dropping;
             self.state_timer = 0.0;
         } else if self.snow_columns.len() != win_w_log {
             self.snow_columns.resize(win_w_log, 0.0);
-            let min_x = self.win_left_logical + 6.0;
-            let max_x = self.win_left_logical + (win_w_log as f32) - 6.0;
+            let min_x = self.win_left_logical + 8.0;
+            let max_x = self.win_left_logical + (win_w_log as f32) - 8.0;
             self.cat_x = self.cat_x.clamp(min_x, max_x.max(min_x));
             if self.state != CatState::Dropping && self.state != CatState::Held {
                 self.cat_y = self.surface_y_logical;
@@ -173,7 +167,7 @@ impl Simulation {
     pub fn cat_bounds_px(&self, scale: u32) -> Rect {
         let s = scale.max(1) as i32;
         let left_log = (self.cat_x - (CAT_W as f32) * 0.5).floor() as i32;
-        let top_log = (self.cat_y - (CAT_H as f32)).floor() as i32 - 3; // include hat headroom
+        let top_log = (self.cat_y - (CAT_H as f32)).floor() as i32 - 3;
         Rect {
             x: left_log * s,
             y: top_log * s,
@@ -189,10 +183,10 @@ impl Simulation {
         self.state = CatState::Happy;
         self.state_timer = 1.6;
         self.carried_snow = 0.0;
-        for _ in 0..3 {
+        for _ in 0..4 {
             self.particles.push(FloatingParticle {
-                x: self.cat_x + (fastrand::f32() - 0.5) * 10.0,
-                y: self.cat_y - (CAT_H as f32) - 2.0,
+                x: self.cat_x + (fastrand::f32() - 0.5) * 12.0,
+                y: self.cat_y - (CAT_H as f32) - 1.0,
                 vy: -14.0 - fastrand::f32() * 8.0,
                 life: 0.0,
                 max_life: 1.1 + fastrand::f32() * 0.4,
@@ -203,8 +197,7 @@ impl Simulation {
 
     pub fn trigger_new_year_surprise(&mut self) {
         self.pet_cat();
-        // Festive snow burst around the cat!
-        for _ in 0..14 {
+        for _ in 0..16 {
             let angle = fastrand::f32() * std::f32::consts::TAU;
             let speed = 18.0 + fastrand::f32() * 26.0;
             self.falling_snow.push(FallingSnow {
@@ -216,9 +209,9 @@ impl Simulation {
                 alpha: 1.0,
             });
         }
-        for _ in 0..4 {
+        for _ in 0..5 {
             self.particles.push(FloatingParticle {
-                x: self.cat_x + (fastrand::f32() - 0.5) * 14.0,
+                x: self.cat_x + (fastrand::f32() - 0.5) * 16.0,
                 y: self.cat_y - (CAT_H as f32) - 3.0,
                 vy: -18.0 - fastrand::f32() * 10.0,
                 life: 0.0,
@@ -236,14 +229,14 @@ impl Simulation {
 
     pub fn update_drag_local(&mut self, local_x_px: i32, local_y_px: i32, scale: u32) {
         let s = scale.max(1) as f32;
-        self.cat_x = (local_x_px as f32 / s).clamp(8.0, (self.overlay_w_logical as f32) - 8.0);
+        self.cat_x = (local_x_px as f32 / s).clamp(10.0, (self.overlay_w_logical as f32) - 10.0);
         self.cat_y =
-            (local_y_px as f32 / s + (CAT_H as f32) * 0.4).clamp(14.0, self.surface_y_logical);
+            (local_y_px as f32 / s + (CAT_H as f32) * 0.4).clamp(16.0, self.surface_y_logical);
     }
 
     pub fn end_drag(&mut self) {
-        let min_x = self.win_left_logical + 6.0;
-        let max_x = self.win_left_logical + (self.win_width_logical as f32) - 6.0;
+        let min_x = self.win_left_logical + 8.0;
+        let max_x = self.win_left_logical + (self.win_width_logical as f32) - 8.0;
         self.cat_x = self.cat_x.clamp(min_x, max_x.max(min_x));
         self.state = CatState::Dropping;
         self.cat_vy = 0.0;
@@ -254,6 +247,7 @@ impl Simulation {
             CatState::Dropping => CatPose::Drop,
             CatState::Idle => CatPose::Idle,
             CatState::Sitting => CatPose::Sit,
+            CatState::Stretching => CatPose::Stretch,
             CatState::Sleeping => CatPose::Sleep,
             CatState::WalkingToSnow { .. } => CatPose::Walk,
             CatState::PushingSnow { .. } => CatPose::Push,
@@ -266,13 +260,15 @@ impl Simulation {
         let dt = dt.clamp(0.001, 0.08);
         self.time += dt;
 
-        // Advance animation frames
         let frame_period = match self.state {
-            CatState::WalkingToSnow { .. } => 0.14,
-            CatState::PushingSnow { .. } => 0.15,
-            CatState::Sleeping => 0.65,
-            CatState::Happy | CatState::Held => 0.22,
-            _ => 0.35,
+            CatState::WalkingToSnow { .. } => 0.095,
+            CatState::PushingSnow { .. } => 0.11,
+            CatState::Stretching => 0.36,
+            CatState::Sleeping => 0.55,
+            CatState::Happy => 0.16,
+            CatState::Held => 0.18,
+            CatState::Dropping => 0.25,
+            _ => 0.32,
         };
         self.anim_timer += dt;
         if self.anim_timer >= frame_period {
@@ -290,20 +286,23 @@ impl Simulation {
         let rate =
             cfg.snow_intensity.spawn_rate_per_100px() * (self.win_width_logical as f32 / 100.0);
         self.spawn_accum += rate.max(0.8) * dt;
-        while self.spawn_accum >= 1.0 && self.snowflakes.len() < 180 {
+        while self.spawn_accum >= 1.0 && self.snowflakes.len() < 160 {
             self.spawn_accum -= 1.0;
-            let x = self.win_left_logical + fastrand::f32() * (self.win_width_logical as f32);
+            let x = self.win_left_logical
+                + 2.0
+                + fastrand::f32() * ((self.win_width_logical as f32) - 4.0).max(1.0);
             self.snowflakes.push(Snowflake {
                 x,
                 y: -2.0,
                 vy: 14.0 + fastrand::f32() * 14.0,
                 drift_phase: fastrand::f32() * std::f32::consts::TAU,
-                drift_amp: 3.0 + fastrand::f32() * 5.0,
+                drift_amp: 2.5 + fastrand::f32() * 4.0,
                 size: if fastrand::u8(0..5) == 0 { 2 } else { 1 },
             });
         }
 
         let win_left = self.win_left_logical;
+        let win_right = win_left + (self.win_width_logical as f32);
         let win_w = self.win_width_logical;
         let surface_y = self.surface_y_logical;
         let time = self.time;
@@ -311,19 +310,21 @@ impl Simulation {
         let mut landed: Vec<(usize, f32)> = Vec::new();
         self.snowflakes.retain_mut(|f| {
             f.y += f.vy * dt;
-            f.x += (time * 1.8 + f.drift_phase).sin() * f.drift_amp * dt;
+            // Strictly keep falling snowflakes inside the window's horizontal bounds
+            f.x = (f.x + (time * 1.8 + f.drift_phase).sin() * f.drift_amp * dt)
+                .clamp(win_left + 1.0, (win_right - 1.0).max(win_left + 1.0));
 
             let col_f = f.x - win_left;
             if col_f >= 0.0 && (col_f as usize) < win_w {
                 let col = col_f as usize;
                 let pile_top = surface_y - self.snow_columns[col];
                 if f.y >= pile_top {
-                    let amount = if f.size == 2 { 1.25 } else { 0.75 };
+                    let amount = if f.size == 2 { 1.3 } else { 0.8 };
                     landed.push((col, amount));
                     return false;
                 }
             }
-            f.y < (self.overlay_h_logical as f32) + 4.0
+            f.y < surface_y + 2.0
         });
 
         for (col, amount) in landed {
@@ -336,7 +337,6 @@ impl Simulation {
         if col >= len {
             return;
         }
-        // Soft natural pile spread across 3 columns
         let main = amount * 0.6;
         let side = amount * 0.2;
         self.snow_columns[col] = (self.snow_columns[col] + main).min(MAX_SNOW_HEIGHT);
@@ -346,16 +346,15 @@ impl Simulation {
         if col + 1 < len {
             self.snow_columns[col + 1] = (self.snow_columns[col + 1] + side).min(MAX_SNOW_HEIGHT);
         }
-        // Gentle avalanche smoothing so piles stay cozy and rounded
         for i in col.saturating_sub(2)..(col + 3).min(len) {
             if i + 1 < len {
                 let diff = self.snow_columns[i] - self.snow_columns[i + 1];
-                if diff > 1.8 {
-                    let transfer = (diff - 1.8) * 0.45;
+                if diff > 1.6 {
+                    let transfer = (diff - 1.6) * 0.45;
                     self.snow_columns[i] -= transfer;
                     self.snow_columns[i + 1] += transfer;
-                } else if diff < -1.8 {
-                    let transfer = (-diff - 1.8) * 0.45;
+                } else if diff < -1.6 {
+                    let transfer = (-diff - 1.6) * 0.45;
                     self.snow_columns[i] += transfer;
                     self.snow_columns[i + 1] -= transfer;
                 }
@@ -364,18 +363,19 @@ impl Simulation {
     }
 
     fn update_falling_snow(&mut self, dt: f32) {
-        let max_y = (self.overlay_h_logical as f32) + 4.0;
+        let max_y = (self.overlay_h_logical as f32) + 2.0;
+        let max_x = (self.overlay_w_logical as f32) + 2.0;
         self.falling_snow.retain_mut(|p| {
-            p.vy += 85.0 * dt;
+            p.vy += 88.0 * dt;
             p.x += p.vx * dt;
             p.y += p.vy * dt;
-            p.vx *= 0.985;
+            p.vx *= 0.975;
             if p.y > self.surface_y_logical {
-                p.alpha -= dt * 1.45;
+                p.alpha -= dt * 1.8;
             } else {
-                p.alpha -= dt * 0.45;
+                p.alpha -= dt * 0.5;
             }
-            p.alpha > 0.02 && p.y < max_y
+            p.alpha > 0.02 && p.y < max_y && p.x > -2.0 && p.x < max_x
         });
     }
 
@@ -396,7 +396,6 @@ impl Simulation {
         match self.state {
             CatState::Held => {}
             CatState::Dropping => {
-                // Gentle parachute descent
                 self.cat_vy = (self.cat_vy + 45.0 * dt).min(38.0);
                 self.cat_y += self.cat_vy * dt;
                 if self.cat_y >= self.surface_y_logical {
@@ -404,12 +403,11 @@ impl Simulation {
                     self.cat_vy = 0.0;
                     self.state = CatState::Idle;
                     self.state_timer = 0.6;
-                    // Tiny puff on landing
-                    for _ in 0..4 {
+                    for _ in 0..5 {
                         self.falling_snow.push(FallingSnow {
-                            x: self.cat_x + (fastrand::f32() - 0.5) * 8.0,
+                            x: self.cat_x + (fastrand::f32() - 0.5) * 10.0,
                             y: self.surface_y_logical - 1.0,
-                            vx: (fastrand::f32() - 0.5) * 24.0,
+                            vx: (fastrand::f32() - 0.5) * 22.0,
                             vy: -14.0 - fastrand::f32() * 12.0,
                             size: 1,
                             alpha: 0.9,
@@ -434,7 +432,7 @@ impl Simulation {
                         };
                     } else {
                         self.state = CatState::Sitting;
-                        self.state_timer = 3.5 + fastrand::f32() * 2.5;
+                        self.state_timer = 3.2 + fastrand::f32() * 2.0;
                     }
                 }
             }
@@ -446,6 +444,14 @@ impl Simulation {
                         push_dir,
                     };
                 } else if self.state_timer <= 0.0 {
+                    self.state = CatState::Stretching;
+                    self.state_timer = 1.1;
+                    self.anim_frame = 0;
+                }
+            }
+            CatState::Stretching => {
+                self.cat_y = self.surface_y_logical;
+                if self.state_timer <= 0.0 {
                     self.state = CatState::Sleeping;
                     self.state_timer = 6.0;
                     self.zzz_accum = 0.0;
@@ -457,7 +463,7 @@ impl Simulation {
                 if self.zzz_accum >= 1.4 {
                     self.zzz_accum = 0.0;
                     self.particles.push(FloatingParticle {
-                        x: self.cat_x + if self.facing_right { 6.0 } else { -6.0 },
+                        x: self.cat_x + if self.facing_right { 7.0 } else { -7.0 },
                         y: self.cat_y - 9.0,
                         vy: -8.0,
                         life: 0.0,
@@ -477,12 +483,11 @@ impl Simulation {
                 push_dir,
             } => {
                 self.cat_y = self.surface_y_logical;
-                // Walk just behind the snow pile (opposite of push direction)
-                let approach_offset = -(push_dir as f32) * 8.0;
+                let approach_offset = -(push_dir as f32) * 9.0;
                 let target_x = (win_left + target_col as f32 + approach_offset)
-                    .clamp(win_left + 7.0, win_right - 7.0);
+                    .clamp(win_left + 8.0, win_right - 8.0);
                 let dx = target_x - self.cat_x;
-                let speed = 34.0;
+                let speed = 36.0;
                 if dx.abs() <= 2.5 {
                     self.cat_x = target_x;
                     self.facing_right = push_dir > 0;
@@ -497,11 +502,10 @@ impl Simulation {
                 self.cat_y = self.surface_y_logical;
                 self.facing_right = push_dir > 0;
                 let dir_f = push_dir as f32;
-                let speed = 26.0;
+                let speed = 28.0;
                 self.cat_x += dir_f * speed * dt;
 
-                // Scoop snow directly in front of the cat's shovel
-                let shovel_x = self.cat_x + dir_f * 7.5;
+                let shovel_x = self.cat_x + dir_f * 9.0;
                 let col_center = (shovel_x - win_left).round() as isize;
                 for offset in -2..=2 {
                     let c = col_center + offset;
@@ -515,8 +519,7 @@ impl Simulation {
                     }
                 }
 
-                // Occasional snow spray while shoveling
-                if self.carried_snow > 1.5 && fastrand::f32() < dt * 10.0 {
+                if self.carried_snow > 1.5 && fastrand::f32() < dt * 12.0 {
                     self.falling_snow.push(FallingSnow {
                         x: shovel_x,
                         y: self.surface_y_logical - 2.0,
@@ -527,19 +530,18 @@ impl Simulation {
                     });
                 }
 
-                // Reached the edge of the window -> dump snow off the edge!
-                let reached_edge = (push_dir > 0 && self.cat_x >= win_right - 7.0)
-                    || (push_dir < 0 && self.cat_x <= win_left + 7.0);
+                let reached_edge = (push_dir > 0 && self.cat_x >= win_right - 8.0)
+                    || (push_dir < 0 && self.cat_x <= win_left + 8.0);
                 if reached_edge {
-                    self.cat_x = self.cat_x.clamp(win_left + 7.0, win_right - 7.0);
+                    self.cat_x = self.cat_x.clamp(win_left + 8.0, win_right - 8.0);
                     let edge_x = if push_dir > 0 { win_right } else { win_left };
-                    let chunks = ((self.carried_snow * 1.4).ceil() as usize).clamp(4, 24);
+                    let chunks = ((self.carried_snow * 1.4).ceil() as usize).clamp(5, 24);
                     for _ in 0..chunks {
                         self.falling_snow.push(FallingSnow {
-                            x: edge_x + dir_f * fastrand::f32() * 3.0,
+                            x: edge_x + dir_f * fastrand::f32() * 2.0,
                             y: self.surface_y_logical - 2.0 - fastrand::f32() * 4.0,
-                            vx: dir_f * (12.0 + fastrand::f32() * 22.0),
-                            vy: -10.0 - fastrand::f32() * 18.0,
+                            vx: dir_f * (8.0 + fastrand::f32() * 14.0),
+                            vy: -10.0 - fastrand::f32() * 16.0,
                             size: if fastrand::u8(0..3) == 0 { 2 } else { 1 },
                             alpha: 1.0,
                         });
@@ -557,7 +559,6 @@ impl Simulation {
         if len < 8 {
             return None;
         }
-        // Find the peak column above threshold
         let mut best_col = 0usize;
         let mut best_h = 0.0f32;
         for (i, &h) in self.snow_columns.iter().enumerate() {
@@ -566,10 +567,9 @@ impl Simulation {
                 best_col = i;
             }
         }
-        if best_h < 2.2 {
+        if best_h < 2.0 {
             return None;
         }
-        // Push toward the nearer edge (left or right)
         let push_dir = if best_col < len / 2 { -1 } else { 1 };
         Some((best_col, push_dir))
     }
@@ -585,7 +585,6 @@ mod tests {
     fn snow_accumulates_and_cat_clears_it() {
         let cfg = AppConfig::default();
         let mut sim = Simulation::new(360, cfg.scale, false);
-        // Simulate 12 seconds so snow accumulates and cat lands, walks, pushes, and dumps it
         let mut saw_push = false;
         let mut saw_falling_chunks = false;
         for _ in 0..(12 * 30) {
@@ -602,6 +601,26 @@ mod tests {
     }
 
     #[test]
+    fn falling_snowflakes_stay_within_window_width() {
+        let cfg = AppConfig::default();
+        let mut sim = Simulation::new(400, cfg.scale, false);
+        let left = sim.win_left_logical;
+        let right = left + sim.win_width_logical as f32;
+        for _ in 0..180 {
+            sim.step(1.0 / 30.0, &cfg);
+            for f in &sim.snowflakes {
+                assert!(
+                    f.x >= left && f.x <= right,
+                    "snowflake x={} leaked outside [{}, {}]",
+                    f.x,
+                    left,
+                    right
+                );
+            }
+        }
+    }
+
+    #[test]
     fn petting_and_rendering_produce_non_empty_pixels() {
         let cfg = AppConfig::default();
         let mut sim = Simulation::new(300, cfg.scale, false);
@@ -614,7 +633,9 @@ mod tests {
         let mut fb = FrameBuffer::new(1, 1);
         let menu = ContextMenu::default();
         render_scene(&mut fb, &sim, &cfg, &menu);
-        assert!(fb.data.iter().any(|&b| b != 0), "rendered frame should have visible pixels");
+        assert!(
+            fb.data.iter().any(|&b| b != 0),
+            "rendered frame should have visible pixels"
+        );
     }
 }
-

@@ -5,7 +5,9 @@ use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
     MonitorFromWindow, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
@@ -13,17 +15,24 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetAncestor, GetClassNameW,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
-    PeekMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, UpdateLayeredWindow, WindowFromPoint, GA_ROOT, GWLP_USERDATA, HTCLIENT,
+    GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowLongW, GetWindowRect, IsIconic,
+    IsWindowVisible, IsZoomed, PeekMessageW, RegisterClassW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
+    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA, GW_OWNER, HTCLIENT,
     HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
+
+const MIN_WINDOW_WIDTH: i32 = 320;
+const MIN_WINDOW_HEIGHT: i32 = 200;
 
 struct SharedState {
     interactive_rects: Vec<Rect>,
@@ -49,6 +58,10 @@ pub struct Win32Overlay {
 impl Win32Overlay {
     pub fn new() -> Result<Self, String> {
         unsafe {
+            // Critical: ensure DwmGetWindowAttribute, GetWindowRect, SetWindowPos, and
+            // UpdateLayeredWindow all use identical physical pixel coordinates on scaled displays.
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
             let hinstance = GetModuleHandleW(None)
                 .map_err(|e| format!("GetModuleHandleW failed: {e}"))?;
             let class_name = w!("SnowCatOverlayWindowClass");
@@ -149,8 +162,43 @@ impl Win32Overlay {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return None;
             }
-            // Skip desktop / taskbar / shell windows
-            let mut class_buf = [0u16; 64];
+
+            // Skip cloaked (invisible UWP / other virtual desktop) windows
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut c_void,
+                size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+            {
+                return None;
+            }
+
+            // Skip owned popups / modal dialogs / floating palettes
+            if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
+                if !owner.is_invalid() {
+                    return None;
+                }
+            }
+
+            // Skip tool windows, non-activating popups, and pure popup menus
+            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex_style & WS_EX_TOOLWINDOW.0) != 0 || (ex_style & WS_EX_NOACTIVATE.0) != 0 {
+                return None;
+            }
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            if (style & WS_POPUP.0) != 0
+                && (style & WS_CAPTION.0) == 0
+                && (style & WS_THICKFRAME.0) == 0
+            {
+                return None;
+            }
+
+            // Skip desktop / taskbar / shell / system popup classes
+            let mut class_buf = [0u16; 96];
             let len = GetClassNameW(hwnd, &mut class_buf);
             if len > 0 {
                 let name = String::from_utf16_lossy(&class_buf[..len as usize]);
@@ -161,6 +209,13 @@ impl Win32Overlay {
                         | "Progman"
                         | "WorkerW"
                         | "SnowCatOverlayWindowClass"
+                        | "#32768"
+                        | "#32770"
+                        | "tooltips_class32"
+                        | "NotifyIconOverflowWindow"
+                        | "TopLevelWindowForOverflowXamlIsland"
+                        | "Xaml_WindowedPopupClass"
+                        | "Windows.UI.Core.CoreWindow"
                 ) {
                     return None;
                 }
@@ -180,14 +235,15 @@ impl Win32Overlay {
 
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
-            if width < 60 || height < 40 {
+            if width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT {
                 return None;
             }
 
-            let is_maximized = IsZoomed(hwnd).as_bool();
+            let is_zoomed = IsZoomed(hwnd).as_bool();
 
-            // Fullscreen detection against monitor bounds
+            // Monitor bounds for fullscreen & maximized top-edge detection
             let mut is_fullscreen = false;
+            let mut at_monitor_top = false;
             let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut mi: MONITORINFO = zeroed();
             mi.cbSize = size_of::<MONITORINFO>() as u32;
@@ -199,10 +255,11 @@ impl Win32Overlay {
                     && raw_rect.top <= m.top
                     && raw_rect.right >= m.right
                     && raw_rect.bottom >= m.bottom
-                    && !is_maximized
+                    && !is_zoomed
                 {
                     is_fullscreen = true;
                 }
+                at_monitor_top = rect.top <= m.top + 4;
             }
 
             Some(WindowInfo {
@@ -211,7 +268,7 @@ impl Win32Overlay {
                 y: rect.top,
                 width,
                 height,
-                is_maximized: is_maximized || rect.top <= 4,
+                is_maximized: is_zoomed && at_monitor_top,
                 is_fullscreen,
             })
         }

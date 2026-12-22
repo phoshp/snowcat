@@ -12,9 +12,11 @@ impl Rgba {
 pub struct PaletteColors {
     pub outline: Rgba,
     pub primary: Rgba,
-    pub secondary: Rgba, // stripes / patches
+    pub secondary: Rgba, // stripes / shading
+    pub highlight: Rgba, // lighter fur accent
     pub belly: Rgba,     // chest / paws / muzzle
     pub ear_inner: Rgba, // pink inner ear & nose
+    pub blush: Rgba,     // rosy cheeks when happy
     pub eye: Rgba,
     pub eye_shine: Rgba,
     pub shovel_wood: Rgba,
@@ -25,59 +27,69 @@ impl CatPalette {
     pub fn colors(self) -> PaletteColors {
         match self {
             CatPalette::OrangeTabby => PaletteColors {
-                outline: Rgba(64, 34, 18, 255),
-                primary: Rgba(242, 152, 62, 255),
-                secondary: Rgba(204, 102, 34, 255),
-                belly: Rgba(255, 234, 198, 255),
-                ear_inner: Rgba(246, 158, 168, 255),
-                eye: Rgba(42, 36, 32, 255),
+                outline: Rgba(58, 30, 16, 255),
+                primary: Rgba(244, 154, 64, 255),
+                secondary: Rgba(206, 102, 34, 255),
+                highlight: Rgba(255, 188, 106, 255),
+                belly: Rgba(255, 238, 206, 255),
+                ear_inner: Rgba(248, 156, 168, 255),
+                blush: Rgba(255, 134, 150, 210),
+                eye: Rgba(38, 32, 28, 255),
                 eye_shine: Rgba(255, 255, 255, 255),
-                shovel_wood: Rgba(168, 108, 56, 255),
-                shovel_blade: Rgba(198, 212, 224, 255),
+                shovel_wood: Rgba(174, 112, 58, 255),
+                shovel_blade: Rgba(210, 224, 238, 255),
             },
             CatPalette::Black => PaletteColors {
-                outline: Rgba(16, 16, 24, 255),
-                primary: Rgba(44, 46, 58, 255),
-                secondary: Rgba(30, 32, 42, 255),
-                belly: Rgba(66, 68, 84, 255),
-                ear_inner: Rgba(196, 118, 134, 255),
-                eye: Rgba(248, 206, 64, 255),
+                outline: Rgba(14, 14, 22, 255),
+                primary: Rgba(46, 48, 62, 255),
+                secondary: Rgba(30, 32, 44, 255),
+                highlight: Rgba(74, 78, 98, 255),
+                belly: Rgba(68, 72, 90, 255),
+                ear_inner: Rgba(204, 122, 142, 255),
+                blush: Rgba(226, 112, 136, 190),
+                eye: Rgba(250, 210, 68, 255),
                 eye_shine: Rgba(255, 255, 255, 255),
-                shovel_wood: Rgba(168, 108, 56, 255),
-                shovel_blade: Rgba(198, 212, 224, 255),
+                shovel_wood: Rgba(174, 112, 58, 255),
+                shovel_blade: Rgba(210, 224, 238, 255),
             },
             CatPalette::White => PaletteColors {
-                outline: Rgba(92, 98, 112, 255),
-                primary: Rgba(248, 248, 252, 255),
-                secondary: Rgba(222, 226, 236, 255),
+                outline: Rgba(88, 96, 114, 255),
+                primary: Rgba(248, 250, 254, 255),
+                secondary: Rgba(220, 226, 238, 255),
+                highlight: Rgba(255, 255, 255, 255),
                 belly: Rgba(255, 255, 255, 255),
                 ear_inner: Rgba(248, 166, 178, 255),
-                eye: Rgba(74, 158, 224, 255),
+                blush: Rgba(255, 148, 166, 210),
+                eye: Rgba(72, 162, 232, 255),
                 eye_shine: Rgba(255, 255, 255, 255),
-                shovel_wood: Rgba(168, 108, 56, 255),
-                shovel_blade: Rgba(184, 202, 218, 255),
+                shovel_wood: Rgba(174, 112, 58, 255),
+                shovel_blade: Rgba(188, 208, 226, 255),
             },
             CatPalette::Tuxedo => PaletteColors {
-                outline: Rgba(18, 18, 26, 255),
+                outline: Rgba(16, 16, 24, 255),
                 primary: Rgba(44, 46, 58, 255),
-                secondary: Rgba(30, 32, 42, 255),
-                belly: Rgba(246, 246, 250, 255),
-                ear_inner: Rgba(236, 148, 162, 255),
-                eye: Rgba(106, 208, 112, 255),
+                secondary: Rgba(28, 30, 42, 255),
+                highlight: Rgba(72, 76, 94, 255),
+                belly: Rgba(248, 248, 252, 255),
+                ear_inner: Rgba(238, 148, 164, 255),
+                blush: Rgba(248, 134, 152, 200),
+                eye: Rgba(102, 214, 118, 255),
                 eye_shine: Rgba(255, 255, 255, 255),
-                shovel_wood: Rgba(168, 108, 56, 255),
-                shovel_blade: Rgba(198, 212, 224, 255),
+                shovel_wood: Rgba(174, 112, 58, 255),
+                shovel_blade: Rgba(210, 224, 238, 255),
             },
             CatPalette::Calico => PaletteColors {
-                outline: Rgba(54, 38, 28, 255),
-                primary: Rgba(250, 246, 238, 255),
-                secondary: Rgba(232, 132, 54, 255),
-                belly: Rgba(64, 54, 48, 255),
-                ear_inner: Rgba(246, 158, 168, 255),
-                eye: Rgba(58, 164, 96, 255),
+                outline: Rgba(52, 36, 26, 255),
+                primary: Rgba(252, 248, 240, 255),
+                secondary: Rgba(236, 134, 54, 255),
+                highlight: Rgba(255, 255, 252, 255),
+                belly: Rgba(62, 52, 46, 255),
+                ear_inner: Rgba(248, 158, 170, 255),
+                blush: Rgba(255, 142, 158, 210),
+                eye: Rgba(56, 172, 98, 255),
                 eye_shine: Rgba(255, 255, 255, 255),
-                shovel_wood: Rgba(168, 108, 56, 255),
-                shovel_blade: Rgba(198, 212, 224, 255),
+                shovel_wood: Rgba(174, 112, 58, 255),
+                shovel_blade: Rgba(210, 224, 238, 255),
             },
         }
     }
@@ -87,32 +99,38 @@ impl CatPalette {
 /// `.` = transparent
 /// `o` = outline
 /// `p` = primary fur
-/// `s` = secondary fur (stripes/patches)
+/// `s` = secondary fur (stripes/shading)
+/// `g` = fur highlight
 /// `b` = belly / paws / muzzle
 /// `n` = pink inner ear / nose
+/// `c` = rosy cheek blush
 /// `e` = eye
-/// `w` = eye shine / white highlight
+/// `w` = eye shine
 /// `h` = shovel handle (wood)
 /// `m` = shovel blade (metal)
-/// `r` = santa hat red
-/// `d` = santa hat dark red
-/// `f` = santa hat fluffy white trim/pom
+/// `r` = red (santa hat / parachute)
+/// `d` = dark red shading
+/// `f` = white fluff / trim
+/// `k` = heart red-pink
+/// `l` = heart light highlight
 pub fn resolve_char(ch: u8, pal: &PaletteColors) -> Rgba {
     match ch {
         b'o' => pal.outline,
         b'p' => pal.primary,
         b's' => pal.secondary,
+        b'g' => pal.highlight,
         b'b' => pal.belly,
         b'n' => pal.ear_inner,
+        b'c' => pal.blush,
         b'e' => pal.eye,
         b'w' => pal.eye_shine,
         b'h' => pal.shovel_wood,
         b'm' => pal.shovel_blade,
-        b'r' => Rgba(226, 44, 52, 255),
-        b'd' => Rgba(168, 24, 32, 255),
-        b'f' => Rgba(252, 252, 255, 255),
-        b'k' => Rgba(246, 76, 114, 255), // heart pink/red
-        b'l' => Rgba(255, 168, 188, 255), // heart highlight
+        b'r' => Rgba(230, 46, 56, 255),
+        b'd' => Rgba(172, 24, 34, 255),
+        b'f' => Rgba(252, 254, 255, 255),
+        b'k' => Rgba(248, 72, 114, 255),
+        b'l' => Rgba(255, 178, 198, 255),
         _ => Rgba::TRANSPARENT,
     }
 }
@@ -123,348 +141,601 @@ pub enum CatPose {
     Walk,
     Push,
     Sit,
+    Stretch,
     Sleep,
     Happy,
     Held,
     Drop,
 }
 
-pub const CAT_W: usize = 16;
-pub const CAT_H: usize = 16;
+pub const CAT_W: usize = 20;
+pub const CAT_H: usize = 18;
 
-// All sprites face RIGHT by default; flip horizontally when facing left.
-const IDLE_0: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    ".......onpoopno.",
-    ".......opsppppo.",
-    "..oo...opeppepo.",
-    ".oppo..oppbbnpo.",
-    ".opoo.ooopbbppo.",
-    "..opoopspppppo..",
-    "..oopppppppppoo.",
-    "...oppppspppppo.",
-    "...opbbppppbbpo.",
-    "...obbo....obbo.",
-    "...ooo......ooo.",
-    "................",
+// All sprites are 20x18 and face RIGHT by default; flip horizontally when facing left.
+
+const IDLE_0: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".........onpooopno..",
+    ".........opgsppppo..",
+    "..oo.....opwepwepo..",
+    ".oppo....opppbnppo..",
+    ".opoo....ooppbbppo..",
+    "..opoo..oopgspppoo..",
+    "..oopooopppppppppoo.",
+    "...ooppppppsppppppo.",
+    "....opppppppppbbppo.",
+    "....opbbppppppbbpo..",
+    "....obbo......obbo..",
+    "....obbo......obbo..",
+    "....ooo........ooo..",
+    "....................",
 ];
 
-const IDLE_1: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    ".......onpoopno.",
-    ".......opsppppo.",
-    "...oo..opoopopo.",
-    "..oppo.oppbbnpo.",
-    "..opooooopbbppo.",
-    "...opopspppppo..",
-    "..oopppppppppoo.",
-    "...oppppspppppo.",
-    "...opbbppppbbpo.",
-    "...obbo....obbo.",
-    "...ooo......ooo.",
-    "................",
+const IDLE_1: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".........onpooopno..",
+    "...oo....opgsppppo..",
+    "..oppo...opwepwepo..",
+    "..opoo...opppbnppo..",
+    "...opoo..ooppbbppo..",
+    "...oopoooopgspppoo..",
+    "....oopppppppppppoo.",
+    "....oppppppsppppppo.",
+    "....opppppppppbbppo.",
+    "....opbbppppppbbpo..",
+    "....obbo......obbo..",
+    "....obbo......obbo..",
+    "....ooo........ooo..",
+    "....................",
 ];
 
-const WALK_0: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    ".......onpoopno.",
-    "..oo...opsppppo.",
-    ".oppo..opeppepo.",
-    "..opoo.oppbbnpo.",
-    "...opoooopbbppo.",
-    "..ooppsppppppo..",
-    "..oppppppppppoo.",
-    "...oppppspppppo.",
-    "..opbbo..oopbbo.",
-    "..obbo.....obbo.",
-    "..ooo.......ooo.",
-    "................",
+const IDLE_2: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    "....oo...onpooopno..",
+    "...oppo..opgsppppo..",
+    "...opoo..opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...oopooooppbbppoo..",
+    "....ooppgspppppppoo.",
+    "....oppppppsppppppo.",
+    "....opppppppppbbppo.",
+    "....opbbppppppbbpo..",
+    "....obbo......obbo..",
+    "....obbo......obbo..",
+    "....ooo........ooo..",
+    "....................",
 ];
 
-const WALK_1: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    "...oo..onpoopno.",
-    "..oppo.opsppppo.",
-    "..opoo.opeppepo.",
-    "...opoooppbbnpo.",
-    "..ooppspppbbppo.",
-    "..oppppppppppoo.",
-    "...oppppspppppo.",
-    "...opbbo..opbbo.",
-    "....obbo..obbo..",
-    "....ooo....ooo..",
-    "................",
+const IDLE_BLINK: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".........onpooopno..",
+    "...oo....opgsppppo..",
+    "..oppo...opooopopo..",
+    "..opoo...opppbnppo..",
+    "...opoo..ooppbbppo..",
+    "...oopoooopgspppoo..",
+    "....oopppppppppppoo.",
+    "....oppppppsppppppo.",
+    "....opppppppppbbppo.",
+    "....opbbppppppbbpo..",
+    "....obbo......obbo..",
+    "....obbo......obbo..",
+    "....ooo........ooo..",
+    "....................",
 ];
 
-const WALK_2: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    ".......onpoopno.",
-    ".oo....opsppppo.",
-    ".oppo..opeppepo.",
-    "..opoo.oppbbnpo.",
-    "...opoooopbbppo.",
-    "..ooppsppppppo..",
-    "..oppppppppppoo.",
-    "...oppppspppppo.",
-    "....opbboopbbo..",
-    "...obbo....obbo.",
-    "...ooo......ooo.",
-    "................",
+// 6-frame smooth trot cycle
+const WALK_0: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".........onpooopno..",
+    "..oo.....opgsppppo..",
+    ".oppo....opwepwepo..",
+    "..opoo...opppbnppo..",
+    "...opoo..ooppbbppo..",
+    "...oopoooopgspppoo..",
+    "...opppppppppppppoo.",
+    "....oppppppsppppppo.",
+    "...opbbpppppppbbppo.",
+    "..obbo.......oobbo..",
+    "..obbo........obbo..",
+    "..ooo..........ooo..",
+    "....................",
+    "....................",
 ];
 
-const WALK_3: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    "..oo...onpoopno.",
-    ".oppo..opsppppo.",
-    "..opoo.opeppepo.",
-    "...opoooppbbnpo.",
-    "..ooppspppbbppo.",
-    "..oppppppppppoo.",
-    "...oppppspppppo.",
-    "...opbbo..opbbo.",
-    "...obbo....obbo.",
-    "...ooo......ooo.",
-    "................",
+const WALK_1: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    "...oo....onpooopno..",
+    "..oppo...opgsppppo..",
+    "..opoo...opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...oopooooppbbppoo..",
+    "...oppppgspppppppoo.",
+    "....oppppppsppppppo.",
+    "....opbbppppppbbppo.",
+    "...obbo......obbo...",
+    "...obbo......obbo...",
+    "...ooo........ooo...",
+    "....................",
+    "....................",
 ];
 
-// Pushing snow with little pixel shovel in front!
-const PUSH_0: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    ".......oo..oo...",
-    "..oo..onpoopno..",
-    ".oppo.opsppppo..",
-    "..opooopeppepo..",
-    "...oopopppbnpo..",
-    "..ooppspppbppoo.",
-    "..opppppppbbhmo.",
-    "...oppppsppphmo.",
-    "..opbbo..opbhmo.",
-    "..obbo....obmmo.",
-    "..ooo......ooo..",
-    "................",
+const WALK_2: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".........onpooopno..",
+    "....oo...opgsppppo..",
+    "...oppo..opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...opoo..ooppbbppo..",
+    "...oopoooopgspppoo..",
+    "...opppppppppppppoo.",
+    "....oppppppsppppppo.",
+    "....opppbbppbbpppo..",
+    ".....obbo..obbo.....",
+    ".....obbo..obbo.....",
+    ".....ooo....ooo.....",
+    "....................",
+    "....................",
 ];
 
-const PUSH_1: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "........oo..oo..",
-    "...oo..onpoopno.",
-    "..oppo.opsppppo.",
-    "...opooopeppepo.",
-    "...oopopppbnpo..",
-    "..ooppspppbppoo.",
-    "..opppppppbbhhmo",
-    "...oppppsppphhmo",
-    "...opbbo..opbhmo",
-    "...obbo....obmmo",
-    "...ooo......ooo.",
-    "................",
+const WALK_3: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    "...oo....onpooopno..",
+    "..oppo...opgsppppo..",
+    "..opoo...opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...oopooooppbbppoo..",
+    "...oppppgspppppppoo.",
+    "....oppppppsppppppo.",
+    "....opppbbpppbbppo..",
+    "......obbo..obbo....",
+    ".....obbo....obbo...",
+    ".....ooo......ooo...",
+    "....................",
+    "....................",
 ];
 
-const SIT_0: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "......oo..oo....",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opeppepo...",
-    ".....oppbbnpo...",
-    "....ooppbbppoo..",
-    "...oppspppppppo.",
-    "...opppppppbbpo.",
-    "..ooppppsppbbpo.",
-    ".opoopppppbbppo.",
-    ".oo..opbbpbbpo..",
-    ".....oooooooo...",
-    "................",
+const WALK_4: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".........onpooopno..",
+    "..oo.....opgsppppo..",
+    ".oppo....opwepwepo..",
+    "..opoo...opppbnppo..",
+    "...opoo..ooppbbppo..",
+    "...oopoooopgspppoo..",
+    "...opppppppppppppoo.",
+    "....oppppppsppppppo.",
+    "....opbbo..oopbbo...",
+    "...obbo.......obbo..",
+    "..obbo........obbo..",
+    "..ooo..........ooo..",
+    "....................",
+    "....................",
 ];
 
-const SIT_1: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "......oo..oo....",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opoopopo...",
-    ".....oppbbnpo...",
-    "....ooppbbppoo..",
-    "...oppspppppppo.",
-    "...opppppppbbpo.",
-    "..ooppppsppbbpo.",
-    "..ooopppppbbppo.",
-    "...ooopbbpbbpo..",
-    ".....oooooooo...",
-    "................",
+const WALK_5: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    ".oo......onpooopno..",
+    ".oppo....opgsppppo..",
+    "..opoo...opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...oopooooppbbppoo..",
+    "...oppppgspppppppoo.",
+    "....oppppppsppppppo.",
+    "....opbbppppppbbppo.",
+    "....obbo.....obbo...",
+    "....obbo.....obbo...",
+    "....ooo.......ooo...",
+    "....................",
+    "....................",
 ];
 
-const SLEEP_0: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    ".......oo..oo...",
-    "....oooonpoopno.",
-    "...oppspppspppo.",
-    "..oppppppopoopo.",
-    "..oppsppppbbnpo.",
-    "..oopppppbbbppo.",
-    "...ooooooooooo..",
-    "................",
+// 4-frame expressive snow-shoveling cycle!
+const PUSH_0: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    ".........oo...oo....",
+    "..oo....onpooopno...",
+    ".oppo...opgsppppo...",
+    "..opoo..opwepwepo...",
+    "...opoo.opppbnppo...",
+    "...oopooooppbbppoo..",
+    "...oppppgspppppbho..",
+    "....oppppppspppbhmo.",
+    "...opbbpppppppbhhmo.",
+    "..obbo.......obbmmo.",
+    "..obbo.......obmmmo.",
+    "..ooo.........oooo..",
+    "....................",
+    "....................",
 ];
 
-const SLEEP_1: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "....ooooooo..oo.",
-    "...oppspppnpoono",
-    "..opppppppspppo.",
-    "..oppspppopoopo.",
-    "..oopppppbbbppo.",
-    "...ooooooooooo..",
-    "................",
+const PUSH_1: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    "...oo....onpooopno..",
+    "..oppo...opgsppppo..",
+    "..opoo...opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...oopooooppbbppoo..",
+    "...oppppgspppppbhho.",
+    "....oppppppspppbhhmo",
+    "....opbbppppppbbhhmo",
+    "...obbo.......obmmmo",
+    "...obbo.......obmmmo",
+    "...ooo.........oooo.",
+    "....................",
+    "....................",
 ];
 
-const HAPPY_0: [&str; 16] = [
-    "................",
-    "................",
-    "......oo..oo....",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opoppopo...",
-    ".....opnbbnpo...",
-    "....ooppbbppoo..",
-    "..oooppsppppppo.",
-    ".opoopppppppppo.",
-    ".oo..oppppspppo.",
-    ".....opbbppbbpo.",
-    ".....obbo..obbo.",
-    ".....ooo....ooo.",
-    "................",
-    "................",
+const PUSH_2: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "...........oo...oo..",
+    "....oo....onpooopno.",
+    "...oppo...opgsppppo.",
+    "...opoo...opwepwepo.",
+    "...opoo...opppbnppo.",
+    "...oopoo.ooppbbppoo.",
+    "...oppppgspppppbhhoo",
+    "....oppppppspppbhhmo",
+    "....opppbbppppbbhhmo",
+    "....obbo......obmmmo",
+    "....obbo......obmmmo",
+    "....ooo........oooo.",
+    "....................",
+    "....................",
 ];
 
-const HAPPY_1: [&str; 16] = [
-    "................",
-    "................",
-    "................",
-    "......oo..oo....",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opoppopo...",
-    ".....opnbbnpo...",
-    "...oooppbbppoo..",
-    "..opooppspppppo.",
-    "..oo.oppppppppo.",
-    ".....oppppspppo.",
-    ".....opbbppbbpo.",
-    ".....obbo..obbo.",
-    ".....ooo....ooo.",
-    "................",
+const PUSH_3: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..........oo...oo...",
+    "..oo.....onpooopno..",
+    ".oppo....opgsppppo..",
+    "..opoo...opwepwepo..",
+    "...opoo..opppbnppo..",
+    "...oopooooppbbppoo..",
+    "...oppppgspppppbho..",
+    "....oppppppspppbhmo.",
+    "....opbbppppppbbhmo.",
+    "...obbo.......obmmo.",
+    "...obbo.......obmmo.",
+    "...ooo.........ooo..",
+    "....................",
+    "....................",
 ];
 
-const HELD_0: [&str; 16] = [
-    "................",
-    "......oo..oo....",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opeppepo...",
-    ".....oppbbnpo...",
-    "....ooppbbppoo..",
-    "...obpopppppbpo.",
-    "...oo.opppppo.o.",
-    "......opspppo...",
-    ".....oopppppoo..",
-    "....opoopppoppo.",
-    "....oo.obboobbo.",
-    ".......ooo..ooo.",
-    "................",
-    "................",
+// 4-frame sitting with gentle tail wag & blink
+const SIT_0: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opwepwepo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    "....oppgspppppppo...",
+    "....oppppppppbbpo...",
+    "...ooppppspppbbpo...",
+    "..opoopppppppbbppo..",
+    ".opoo.opppppbbpppo..",
+    ".oo...opbbppbbppo...",
+    "......oooooooooo....",
+    "....................",
+    "....................",
 ];
 
-const HELD_1: [&str; 16] = [
-    "................",
-    "......oo..oo....",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opeppepo...",
-    ".....oppbbnpo...",
-    "....ooppbbppoo..",
-    "....obpoppppbpo.",
-    "....ooopppppoo..",
-    "......opspppo...",
-    "......opppppoo..",
-    ".....opopppoopo.",
-    ".....ooobboobbo.",
-    ".......ooo..ooo.",
-    "................",
-    "................",
+const SIT_1: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opwepwepo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    "....oppgspppppppo...",
+    "....oppppppppbbpo...",
+    "...ooppppspppbbpo...",
+    "...ooppppppppbbppo..",
+    "..opooppppppbbpppo..",
+    "..oo..opbbppbbppo...",
+    "......oooooooooo....",
+    "....................",
+    "....................",
 ];
 
-const DROP_0: [&str; 16] = [
-    "....oooooooo....",
-    "..oorrrffrrroo..",
-    ".orrrffffffrrro.",
-    "..oo.o....o.oo..",
-    "....o.oo..oo.o..",
-    ".....onpoopno...",
-    ".....opsppppo...",
-    ".....opeppepo...",
-    ".....oppbbnpo...",
-    "....ooppbbppoo..",
-    "...obpopppppbpo.",
-    "...oo.oppsppo.o.",
-    ".....obbo.obbo..",
-    ".....ooo...ooo..",
-    "................",
-    "................",
+const SIT_2: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opooopopo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    "....oppgspppppppo...",
+    "....oppppppppbbpo...",
+    "....oppppspppbbpo...",
+    "...ooppppppppbbppo..",
+    "...oooppppppbbpppo..",
+    ".....oopbbppbbppo...",
+    "......oooooooooo....",
+    "....................",
+    "....................",
 ];
 
-/// Cute Santa hat overlay (9x6) anchored relative to the cat's head.
+// 3-frame cute cat stretch before sleeping
+const STRETCH_0: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "..oo................",
+    ".oppo...............",
+    "..opoo..............",
+    "...opoo...oo...oo...",
+    "...oopoo.onpooopno..",
+    "....ooppopgsppppo...",
+    "....oppppopooopopo..",
+    "....oppppspppbnppo..",
+    "....opbboopppbbppoo.",
+    "....obbo...oobbbppo.",
+    "....obbo.....oooooo.",
+    "....ooo.............",
+    "....................",
+    "....................",
+];
+
+const STRETCH_1: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "...oo...............",
+    "..oppo..............",
+    "..opoo..............",
+    "...opoo.............",
+    "...oopoo............",
+    "....ooppo..oo...oo..",
+    "....oppppoonpooopno.",
+    "....oppppsopgsppppo.",
+    "....opppppopooopopo.",
+    "....opbboopppbnppoo.",
+    "....obbo...ooobbbpo.",
+    "....obbo......ooooo.",
+    "....ooo.............",
+    "....................",
+    "....................",
+];
+
+// 4-frame cozy breathing sleep
+const SLEEP_0: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    ".........oo...oo....",
+    ".....oooonpooopno...",
+    "....oppgsppsppppo...",
+    "...opppppppooopopo..",
+    "...oppsppppppbnppo..",
+    "...oopppppppbbbppo..",
+    "....ooooooooooooo...",
+    "....................",
+    "....................",
+];
+
+const SLEEP_1: [&str; 18] = [
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    ".....oooooooo..oo...",
+    "....oppgsppsnpoono..",
+    "...oppppppppsppppo..",
+    "...oppsppppooopopo..",
+    "...oopppppppbbbppo..",
+    "....ooooooooooooo...",
+    "....................",
+    "....................",
+];
+
+// 4-frame joyful happy hop with rosy cheeks
+const HAPPY_0: [&str; 18] = [
+    "....................",
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opopppopo.....",
+    "......ocppbnppo.....",
+    ".....oopppbbppoo....",
+    "..oooopgspppppppo...",
+    ".opoopppppppppppo...",
+    ".oo..oppppspppppo...",
+    ".....opbbppppbbpo...",
+    ".....obbo....obbo...",
+    ".....ooo......ooo...",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+];
+
+const HAPPY_1: [&str; 18] = [
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opopppopo.....",
+    "......ocppbnppo.....",
+    ".....oopppbbppoo....",
+    "...ooopgspppppppo...",
+    "..opooppppppppppo...",
+    "..oo.oppppspppppo...",
+    ".....opbbppppbbpo...",
+    "....obbo......obbo..",
+    "....ooo........ooo..",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+];
+
+// 4-frame dangling held paws
+const HELD_0: [&str; 18] = [
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opwepwepo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    "....obpoppppppbpo...",
+    "....oo.oppppppo.oo..",
+    ".......opgspppo.....",
+    "......ooppppppoo....",
+    ".....opooppppoppo...",
+    ".....oo.obbo.obbo...",
+    "........obbo..obbo..",
+    "........ooo....ooo..",
+    "....................",
+    "....................",
+    "....................",
+];
+
+const HELD_1: [&str; 18] = [
+    "....................",
+    ".......oo...oo......",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opwepwepo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    ".....obpoppppbpo....",
+    ".....ooopppppooo....",
+    ".......opgspppo.....",
+    ".......opppppoo.....",
+    "......opopppoopo....",
+    "......ooobboobbo....",
+    ".......obbo..obbo...",
+    ".......ooo....ooo...",
+    "....................",
+    "....................",
+    "....................",
+];
+
+// 2-frame festive parachute drop
+const DROP_0: [&str; 18] = [
+    ".....oooooooooo.....",
+    "...oorrrffffrrroo...",
+    "..orrrrffffffrrrro..",
+    "...ooo.o....o.ooo...",
+    ".....o.oo...oo.o....",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opwepwepo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    "....obpoppppppbpo...",
+    "....oo.opgspppo.oo..",
+    "......obbo..obbo....",
+    "......ooo....ooo....",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+];
+
+const DROP_1: [&str; 18] = [
+    "......oooooooooo....",
+    "....oorrrffffrrroo..",
+    "...orrrrffffffrrrro.",
+    "....ooo.o....o.ooo..",
+    "......o.oo...oo.o...",
+    "......onpooopno.....",
+    "......opgsppppo.....",
+    "......opwepwepo.....",
+    "......opppbnppo.....",
+    ".....oopppbbppoo....",
+    "....obpoppppppbpo...",
+    "....oo.opgspppo.oo..",
+    ".....obbo....obbo...",
+    ".....ooo......ooo...",
+    "....................",
+    "....................",
+    "....................",
+    "....................",
+];
+
+/// Cute Santa hat overlay (10x6) anchored relative to the cat's head.
 pub const SANTA_HAT: [&str; 6] = [
-    "....ooo..",
-    "...orrdff",
-    "..orrrdff",
-    ".orrrrrdo",
-    "offfffffo",
-    ".ooooooo.",
+    ".....ooo..",
+    "....orrdff",
+    "...orrrdff",
+    "..orrrrrdo",
+    ".offfffffo",
+    "..ooooooo.",
 ];
 
 pub const HEART_SPRITE: [&str; 6] = [
@@ -476,40 +747,63 @@ pub const HEART_SPRITE: [&str; 6] = [
     "...oo..",
 ];
 
-pub fn cat_frame(pose: CatPose, frame_idx: usize) -> (&'static [&'static str; 16], (i32, i32)) {
+pub fn cat_frame(pose: CatPose, frame_idx: usize) -> (&'static [&'static str; 18], (i32, i32)) {
     // Returns (sprite_grid, (hat_offset_x, hat_offset_y)) in sprite coordinates (facing right).
     match pose {
         CatPose::Idle => {
-            let f = if frame_idx % 8 == 7 { &IDLE_1 } else { &IDLE_0 };
-            (f, (6, -1))
+            let seq = [&IDLE_0, &IDLE_1, &IDLE_2, &IDLE_1, &IDLE_0, &IDLE_BLINK];
+            let i = frame_idx % seq.len();
+            let hy = if i == 2 { 0 } else { -1 };
+            (seq[i], (8, hy))
         }
         CatPose::Walk => {
-            let frames = [&WALK_0, &WALK_1, &WALK_2, &WALK_3];
-            let i = frame_idx % 4;
-            let y_bob = if i == 1 || i == 3 { 0 } else { -1 };
-            (frames[i], (6, y_bob))
+            let seq = [&WALK_0, &WALK_1, &WALK_2, &WALK_3, &WALK_4, &WALK_5];
+            let i = frame_idx % seq.len();
+            let hy = if i % 2 == 1 { 0 } else { -1 };
+            (seq[i], (8, hy))
         }
         CatPose::Push => {
-            let f = if frame_idx % 2 == 0 { &PUSH_0 } else { &PUSH_1 };
-            (f, (6, 0))
+            let seq = [&PUSH_0, &PUSH_1, &PUSH_2, &PUSH_3];
+            let i = frame_idx % seq.len();
+            let hx = match i {
+                0 => 7,
+                2 => 9,
+                _ => 8,
+            };
+            (seq[i], (hx, 0))
         }
         CatPose::Sit => {
-            let f = if frame_idx % 10 == 9 { &SIT_1 } else { &SIT_0 };
-            (f, (4, -1))
+            let seq = [&SIT_0, &SIT_1, &SIT_0, &SIT_2];
+            let i = frame_idx % seq.len();
+            (seq[i], (5, -1))
+        }
+        CatPose::Stretch => {
+            let seq = [&STRETCH_0, &STRETCH_1, &STRETCH_0];
+            let i = frame_idx % seq.len();
+            let hy = if i == 1 { 4 } else { 3 };
+            (seq[i], (8, hy))
         }
         CatPose::Sleep => {
-            let f = if frame_idx % 2 == 0 { &SLEEP_0 } else { &SLEEP_1 };
-            (f, (6, 4))
+            let seq = [&SLEEP_0, &SLEEP_0, &SLEEP_1, &SLEEP_1];
+            let i = frame_idx % seq.len();
+            let hy = if i >= 2 { 6 } else { 5 };
+            (seq[i], (7, hy))
         }
         CatPose::Happy => {
-            let f = if frame_idx % 2 == 0 { &HAPPY_0 } else { &HAPPY_1 };
-            let y = if frame_idx % 2 == 0 { -2 } else { -1 };
-            (f, (4, y))
+            let seq = [&HAPPY_0, &HAPPY_1];
+            let i = frame_idx % seq.len();
+            let hy = if i == 1 { -3 } else { -2 };
+            (seq[i], (5, hy))
         }
         CatPose::Held => {
-            let f = if frame_idx % 2 == 0 { &HELD_0 } else { &HELD_1 };
-            (f, (4, -3))
+            let seq = [&HELD_0, &HELD_1];
+            let i = frame_idx % seq.len();
+            (seq[i], (5, -3))
         }
-        CatPose::Drop => (&DROP_0, (4, 0)),
+        CatPose::Drop => {
+            let seq = [&DROP_0, &DROP_1];
+            let i = frame_idx % seq.len();
+            (seq[i], (5, 0))
+        }
     }
 }

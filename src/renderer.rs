@@ -43,13 +43,12 @@ impl FrameBuffer {
         let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
         let sa = color.3 as u32;
         if sa == 255 {
-            self.data[idx] = color.2;     // B
-            self.data[idx + 1] = color.1; // G
-            self.data[idx + 2] = color.0; // R
-            self.data[idx + 3] = 255;     // A
+            self.data[idx] = color.2;
+            self.data[idx + 1] = color.1;
+            self.data[idx + 2] = color.0;
+            self.data[idx + 3] = 255;
             return;
         }
-        // Premultiply source
         let sr = (color.0 as u32 * sa + 127) / 255;
         let sg = (color.1 as u32 * sa + 127) / 255;
         let sb = (color.2 as u32 * sa + 127) / 255;
@@ -113,7 +112,12 @@ impl FrameBuffer {
                 }
                 c.3 = ((c.3 as f32) * a_mul).round() as u8;
                 let draw_rx = if flip_x { w - 1 - rx } else { rx };
-                self.draw_logical_pixel(origin_lx + draw_rx as i32, origin_ly + ry as i32, scale, c);
+                self.draw_logical_pixel(
+                    origin_lx + draw_rx as i32,
+                    origin_ly + ry as i32,
+                    scale,
+                    c,
+                );
             }
         }
     }
@@ -134,6 +138,22 @@ impl FrameBuffer {
     }
 }
 
+/// Renders only the crisp pixel-art cat, carried snow mound, floating particles, and context menu.
+/// Used as the foreground sprite layer composited by the wgpu WGSL shader.
+pub fn render_sprites_and_ui(
+    fb: &mut FrameBuffer,
+    sim: &Simulation,
+    cfg: &AppConfig,
+    menu: &ContextMenu,
+) {
+    let s = cfg.scale.max(1) as i32;
+    let px_w = (sim.overlay_w_logical as u32) * (s as u32);
+    let px_h = (sim.overlay_h_logical as u32) * (s as u32);
+    fb.resize_and_clear(px_w, px_h);
+    draw_sprites_and_ui_onto(fb, sim, cfg, menu);
+}
+
+/// Full CPU fallback renderer (used only if no wgpu GPU adapter is available).
 pub fn render_scene(
     fb: &mut FrameBuffer,
     sim: &Simulation,
@@ -145,11 +165,9 @@ pub fn render_scene(
     let px_h = (sim.overlay_h_logical as u32) * (s as u32);
     fb.resize_and_clear(px_w, px_h);
 
-    let pal = cfg.palette.colors();
     let surface_y = sim.surface_y_logical.round() as i32;
     let win_left = sim.win_left_logical.round() as i32;
 
-    // 1. Falling snowflakes in background
     for f in &sim.snowflakes {
         let lx = f.x.round() as i32;
         let ly = f.y.round() as i32;
@@ -162,7 +180,6 @@ pub fn render_scene(
         fb.fill_rect(lx * s, ly * s, sz * s, sz * s, color);
     }
 
-    // 2. Accumulated snow heightmap along window top edge
     let snow_top = Rgba(252, 254, 255, 250);
     let snow_mid = Rgba(226, 240, 252, 245);
     let snow_base = Rgba(190, 214, 236, 235);
@@ -185,7 +202,6 @@ pub fn render_scene(
         }
     }
 
-    // 3. Pushed / tumbling snow chunks
     for p in &sim.falling_snow {
         let alpha = (p.alpha.clamp(0.0, 1.0) * 245.0).round() as u8;
         let color = Rgba(242, 249, 255, alpha);
@@ -195,10 +211,25 @@ pub fn render_scene(
         fb.fill_rect(lx * s, ly * s, sz * s, sz * s, color);
     }
 
-    // 4. Carried snow mound in front of cat's shovel while pushing
+    draw_sprites_and_ui_onto(fb, sim, cfg, menu);
+}
+
+fn draw_sprites_and_ui_onto(
+    fb: &mut FrameBuffer,
+    sim: &Simulation,
+    cfg: &AppConfig,
+    menu: &ContextMenu,
+) {
+    let s = cfg.scale.max(1) as i32;
+    let pal = cfg.palette.colors();
+    let surface_y = sim.surface_y_logical.round() as i32;
+    let snow_top = Rgba(252, 254, 255, 250);
+    let snow_mid = Rgba(226, 240, 252, 245);
+
+    // Carried snow mound in front of cat's shovel while pushing
     if matches!(sim.state, CatState::PushingSnow { .. }) && sim.carried_snow > 0.6 {
         let dir = if sim.facing_right { 1 } else { -1 };
-        let mound_cx = sim.cat_x.round() as i32 + dir * 9;
+        let mound_cx = sim.cat_x.round() as i32 + dir * 11;
         let mound_h = ((sim.carried_snow * 0.35).ceil() as i32).clamp(2, 5);
         let mound_w = (mound_h + 1).min(5);
         for dx in -(mound_w / 2)..=(mound_w / 2) {
@@ -210,7 +241,7 @@ pub fn render_scene(
         }
     }
 
-    // 5. Pixel Cat + optional Santa Hat
+    // Pixel Cat + optional Santa Hat
     let pose = sim.current_pose();
     let (frame, (hat_ox, hat_oy)) = cat_frame(pose, sim.anim_frame);
     let cat_origin_lx = (sim.cat_x - (CAT_W as f32) * 0.5).round() as i32;
@@ -230,19 +261,26 @@ pub fn render_scene(
         fb.draw_sprite(&SANTA_HAT, draw_hat_x, draw_hat_y, s, flip_x, &pal, 1.0);
     }
 
-    // 6. Floating particles (Hearts, Zzz, Sparkles)
+    // Floating particles (Hearts, Zzz, Sparkles)
     for p in &sim.particles {
         let fade = 1.0 - (p.life / p.max_life).clamp(0.0, 1.0);
         let lx = p.x.round() as i32;
         let ly = p.y.round() as i32;
         match p.kind {
             ParticleKind::Heart => {
-                fb.draw_sprite(&HEART_SPRITE, lx - 3, ly - 3, (s - 1).max(1), false, &pal, fade);
+                fb.draw_sprite(
+                    &HEART_SPRITE,
+                    lx - 3,
+                    ly - 3,
+                    (s - 1).max(1),
+                    false,
+                    &pal,
+                    fade,
+                );
             }
             ParticleKind::Zzz => {
                 let a = (fade * 230.0).round() as u8;
                 let c = Rgba(210, 232, 255, a);
-                // Tiny 3x3 pixel 'z'
                 fb.draw_logical_pixel(lx, ly, s, c);
                 fb.draw_logical_pixel(lx + 1, ly, s, c);
                 fb.draw_logical_pixel(lx + 2, ly, s, c);
@@ -263,11 +301,16 @@ pub fn render_scene(
         }
     }
 
-    // 7. In-overlay pixel-art right-click context menu
+    // In-overlay pixel-art right-click context menu
     if let Some(bounds) = menu.bounds() {
-        // Dark winter-night panel with festive border
         fb.fill_rect(bounds.x, bounds.y, bounds.w, bounds.h, Rgba(24, 28, 42, 240));
-        fb.draw_rect_outline(bounds.x, bounds.y, bounds.w, bounds.h, Rgba(158, 198, 238, 255));
+        fb.draw_rect_outline(
+            bounds.x,
+            bounds.y,
+            bounds.w,
+            bounds.h,
+            Rgba(158, 198, 238, 255),
+        );
         fb.draw_rect_outline(
             bounds.x + 1,
             bounds.y + 1,
@@ -298,7 +341,6 @@ pub fn render_scene(
     }
 }
 
-/// Compact 5x7 ASCII bitmap font for crisp pixel-art menu labels.
 fn glyph_5x7(ch: char) -> [u8; 7] {
     let c = match ch {
         'ç' | 'Ç' => 'c',
