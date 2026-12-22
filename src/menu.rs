@@ -28,11 +28,9 @@ impl Rect {
 pub struct ContextMenuItem {
     pub label: String,
     pub action: MenuAction,
-    pub swatch: Option<(u8, u8, u8)>,
-    pub danger: bool,
 }
 
-/// Sleek in-overlay English right-click context menu.
+/// Compact in-overlay English right-click context menu.
 #[derive(Debug, Clone, Default)]
 pub struct ContextMenu {
     pub open: bool,
@@ -43,15 +41,15 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
-    pub const ITEM_H: i32 = 22;
-    pub const PADDING: i32 = 6;
-    pub const WIDTH: i32 = 166;
+    pub const ITEM_H: i32 = 18;
+    pub const PADDING: i32 = 4;
+    pub const WIDTH: i32 = 152;
 
     pub fn open_at(&mut self, x: i32, y: i32, cfg: &AppConfig, overlay_w: i32, overlay_h: i32) {
         self.rebuild_items(cfg);
         let h = self.height();
-        let clamped_x = x.clamp(4, (overlay_w - Self::WIDTH - 4).max(4));
-        let clamped_y = y.clamp(4, (overlay_h - h - 4).max(4));
+        let clamped_x = x.clamp(2, (overlay_w - Self::WIDTH - 2).max(2));
+        let clamped_y = y.clamp(2, (overlay_h - h - 2).max(2));
         self.anchor_x = clamped_x;
         self.anchor_y = clamped_y;
         self.hovered = None;
@@ -68,14 +66,10 @@ impl ContextMenu {
             ContextMenuItem {
                 label: format!("Cat: {}", cfg.palette.label()),
                 action: MenuAction::CyclePalette,
-                swatch: Some(cfg.palette.swatch_rgb()),
-                danger: false,
             },
             ContextMenuItem {
                 label: "Clear Snow".to_string(),
                 action: MenuAction::ClearSnowNow,
-                swatch: None,
-                danger: false,
             },
             ContextMenuItem {
                 label: if cfg.paused {
@@ -84,14 +78,10 @@ impl ContextMenu {
                     "Pause".to_string()
                 },
                 action: MenuAction::TogglePause,
-                swatch: None,
-                danger: false,
             },
             ContextMenuItem {
                 label: "Quit".to_string(),
                 action: MenuAction::Quit,
-                swatch: None,
-                danger: true,
             },
         ];
     }

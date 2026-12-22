@@ -32,16 +32,6 @@ impl CatPalette {
         }
     }
 
-    pub fn swatch_rgb(self) -> (u8, u8, u8) {
-        match self {
-            CatPalette::OrangeTabby => (242, 152, 62),
-            CatPalette::Black => (54, 58, 74),
-            CatPalette::White => (242, 245, 252),
-            CatPalette::Tuxedo => (78, 84, 102),
-            CatPalette::Calico => (236, 146, 76),
-        }
-    }
-
     pub fn next(self) -> Self {
         let idx = Self::ALL.iter().position(|&p| p == self).unwrap_or(0);
         Self::ALL[(idx + 1) % Self::ALL.len()]

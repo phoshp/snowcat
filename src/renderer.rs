@@ -80,57 +80,6 @@ impl FrameBuffer {
         }
     }
 
-    pub fn fill_rounded_rect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, color: Rgba) {
-        if color.3 == 0 || w <= 0 || h <= 0 {
-            return;
-        }
-        let r = r.min(w / 2).min(h / 2).max(0);
-        for dy in 0..h {
-            for dx in 0..w {
-                let in_corner = (dx < r && dy < r && dist2(dx - r, dy - r) > r * r)
-                    || (dx >= w - r && dy < r && dist2(dx - (w - r - 1), dy - r) > r * r)
-                    || (dx < r && dy >= h - r && dist2(dx - r, dy - (h - r - 1)) > r * r)
-                    || (dx >= w - r
-                        && dy >= h - r
-                        && dist2(dx - (w - r - 1), dy - (h - r - 1)) > r * r);
-                if !in_corner {
-                    self.blend_pixel(x + dx, y + dy, color);
-                }
-            }
-        }
-    }
-
-    pub fn draw_rounded_outline(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, color: Rgba) {
-        if color.3 == 0 || w <= 2 || h <= 2 {
-            return;
-        }
-        let r = r.min(w / 2).min(h / 2).max(0);
-        let r_out = r * r;
-        let r_in = (r - 1).max(0) * (r - 1).max(0);
-        for dy in 0..h {
-            for dx in 0..w {
-                let on_edge = if dx < r && dy < r {
-                    let d = dist2(dx - r, dy - r);
-                    d <= r_out && d >= r_in
-                } else if dx >= w - r && dy < r {
-                    let d = dist2(dx - (w - r - 1), dy - r);
-                    d <= r_out && d >= r_in
-                } else if dx < r && dy >= h - r {
-                    let d = dist2(dx - r, dy - (h - r - 1));
-                    d <= r_out && d >= r_in
-                } else if dx >= w - r && dy >= h - r {
-                    let d = dist2(dx - (w - r - 1), dy - (h - r - 1));
-                    d <= r_out && d >= r_in
-                } else {
-                    dx == 0 || dx == w - 1 || dy == 0 || dy == h - 1
-                };
-                if on_edge {
-                    self.blend_pixel(x + dx, y + dy, color);
-                }
-            }
-        }
-    }
-
     pub fn draw_sprite_frame(
         &mut self,
         frame: &SpriteFrame,
@@ -255,11 +204,6 @@ impl FrameBuffer {
             cx += 6;
         }
     }
-}
-
-#[inline]
-fn dist2(dx: i32, dy: i32) -> i32 {
-    dx * dx + dy * dy
 }
 
 /// Renders only the crisp foreground layer (cat, rolling snowballs, particles, context menu)
@@ -410,50 +354,48 @@ fn draw_sprites_and_ui_onto(
         }
     }
 
-    // 5. Sleek rounded dark-glass English right-click context menu
-    if let Some(b) = menu.bounds() {
-        // Soft drop shadow
-        fb.fill_rounded_rect(b.x + 2, b.y + 3, b.w, b.h, 7, Rgba(6, 10, 18, 120));
-        // Main frosted slate card
-        fb.fill_rounded_rect(b.x, b.y, b.w, b.h, 7, Rgba(24, 30, 44, 242));
-        // Subtle top gloss strip
-        fb.fill_rounded_rect(b.x + 1, b.y + 1, b.w - 2, 10, 6, Rgba(255, 255, 255, 10));
-        // Crisp outer rim
-        fb.draw_rounded_outline(b.x, b.y, b.w, b.h, 7, Rgba(110, 142, 184, 210));
+    // 5. Crisp compact pixel-art right-click context menu
+    if let Some(bounds) = menu.bounds() {
+        fb.fill_rect(bounds.x, bounds.y, bounds.w, bounds.h, Rgba(24, 28, 42, 240));
+        fb.fill_rect(bounds.x, bounds.y, bounds.w, 1, Rgba(158, 198, 238, 255));
+        fb.fill_rect(bounds.x, bounds.y + bounds.h - 1, bounds.w, 1, Rgba(158, 198, 238, 255));
+        fb.fill_rect(bounds.x, bounds.y, 1, bounds.h, Rgba(158, 198, 238, 255));
+        fb.fill_rect(bounds.x + bounds.w - 1, bounds.y, 1, bounds.h, Rgba(158, 198, 238, 255));
+        fb.fill_rect(bounds.x + 1, bounds.y + 1, bounds.w - 2, 1, Rgba(52, 62, 92, 255));
+        fb.fill_rect(
+            bounds.x + 1,
+            bounds.y + bounds.h - 2,
+            bounds.w - 2,
+            1,
+            Rgba(52, 62, 92, 255),
+        );
+        fb.fill_rect(bounds.x + 1, bounds.y + 1, 1, bounds.h - 2, Rgba(52, 62, 92, 255));
+        fb.fill_rect(
+            bounds.x + bounds.w - 2,
+            bounds.y + 1,
+            1,
+            bounds.h - 2,
+            Rgba(52, 62, 92, 255),
+        );
 
         for (idx, item) in menu.items.iter().enumerate() {
-            let iy = b.y + ContextMenu::PADDING + (idx as i32) * ContextMenu::ITEM_H;
+            let iy = bounds.y + ContextMenu::PADDING + (idx as i32) * ContextMenu::ITEM_H;
             let is_hovered = menu.hovered == Some(idx);
-
-            // Subtle divider before Quit
-            if item.danger && idx > 0 {
-                fb.fill_rect(b.x + 10, iy - 1, b.w - 20, 1, Rgba(74, 88, 118, 150));
-            }
-
             if is_hovered {
-                let pill_col = if item.danger {
-                    Rgba(176, 56, 68, 225)
-                } else {
-                    Rgba(58, 108, 168, 235)
-                };
-                fb.fill_rounded_rect(b.x + 5, iy + 1, b.w - 10, ContextMenu::ITEM_H - 2, 4, pill_col);
+                fb.fill_rect(
+                    bounds.x + 3,
+                    iy,
+                    bounds.w - 6,
+                    ContextMenu::ITEM_H - 1,
+                    Rgba(62, 96, 148, 245),
+                );
             }
-
-            let mut text_x = b.x + 12;
-            if let Some((sr, sg, sb)) = item.swatch {
-                fb.fill_rounded_rect(text_x, iy + 6, 9, 9, 2, Rgba(sr, sg, sb, 255));
-                fb.draw_rounded_outline(text_x, iy + 6, 9, 9, 2, Rgba(255, 255, 255, 180));
-                text_x += 14;
-            }
-
             let text_color = if is_hovered {
                 Rgba(255, 255, 255, 255)
-            } else if item.danger {
-                Rgba(246, 158, 166, 255)
             } else {
-                Rgba(230, 238, 250, 255)
+                Rgba(226, 236, 248, 255)
             };
-            fb.draw_text(text_x, iy + 7, &item.label, text_color);
+            fb.draw_text(bounds.x + 8, iy + 5, &item.label, text_color);
         }
     }
 }
