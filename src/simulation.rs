@@ -368,23 +368,15 @@ impl Simulation {
         }
     }
 
-    /// Scales horizontal movement speed up on wider/fullscreen windows so crossing stays lively.
-    /// 1.0x up to 600px, rising smoothly to ~1.83x at 1920px and capped at 2.2x on ultrawide.
-    fn width_speed_scale(&self) -> f32 {
-        let w = self.win_width_logical as f32;
-        (1.0 + (w - 600.0).max(0.0) / 1600.0).clamp(1.0, 2.2)
-    }
-
     pub fn step(&mut self, dt: f32) {
         let dt = dt.clamp(0.001, 0.05);
         self.time += dt;
 
-        let anim_speed = 1.0 + (self.width_speed_scale() - 1.0) * 0.5;
         let frame_period = match self.state {
-            CatState::Panicking { .. } => 0.055 / anim_speed,
+            CatState::Panicking { .. } => 0.055,
             CatState::ClimbingIn => 0.12,
-            CatState::WalkingToSnow { .. } => 0.095 / anim_speed,
-            CatState::PushingSnow { .. } => 0.11 / anim_speed,
+            CatState::WalkingToSnow { .. } => 0.095,
+            CatState::PushingSnow { .. } => 0.11,
             CatState::Stretching => 0.36,
             CatState::Sleeping => 0.55,
             CatState::Happy => 0.16,
@@ -718,7 +710,7 @@ impl Simulation {
                 self.cat_y = self.surface_y_logical;
                 self.facing_right = flee_dir > 0;
                 let dir_f = flee_dir as f32;
-                let speed = 115.0 * self.width_speed_scale();
+                let speed = 115.0;
                 self.cat_x += dir_f * speed * dt;
 
                 // Kick up frantic little snow puffs behind the running cat
@@ -759,7 +751,7 @@ impl Simulation {
                         target_x.clamp(win_left + 16.0, (win_right - 28.0).max(win_left + 16.0));
                 }
                 let dx = target_x - self.cat_x;
-                let speed = 64.0 * self.width_speed_scale();
+                let speed = 64.0;
                 if dx.abs() <= 4.5 {
                     self.cat_x = target_x;
                     self.facing_right = push_dir > 0;
@@ -799,7 +791,7 @@ impl Simulation {
                 self.cat_y = self.surface_y_logical;
                 self.facing_right = push_dir > 0;
                 let dir_f = push_dir as f32;
-                let speed = 50.0 * self.width_speed_scale();
+                let speed = 50.0;
                 self.cat_x += dir_f * speed * dt;
 
                 // Sweep full span from under cat paws through the snowball ahead
@@ -1042,18 +1034,5 @@ mod tests {
         sim.resize_for_window(300, false, true);
         sim.restore_snow(&saved);
         assert!((sim.snow_columns[50] - 9.5).abs() < 1e-4);
-    }
-
-    #[test]
-    fn speed_scales_with_window_width() {
-        let small = Simulation::new(400, false);
-        let medium = Simulation::new(1280, false);
-        let full_hd = Simulation::new(1920, true);
-        let ultrawide = Simulation::new(3840, true);
-
-        assert!((small.width_speed_scale() - 1.0).abs() < 1e-4);
-        assert!(medium.width_speed_scale() > 1.3);
-        assert!(full_hd.width_speed_scale() > medium.width_speed_scale());
-        assert!((ultrawide.width_speed_scale() - 2.2).abs() < 1e-4);
     }
 }
