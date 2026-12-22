@@ -27,11 +27,8 @@ Supports **Windows (Win32)** and **Linux (X11 / XWayland)**.
 Requires [Rust](https://rustup.rs/).
 
 ```bash
-cargo build --release
+cargo run --release
 ```
-
-- **Linux:** `./target/release/snowcat` (requires an X11 compositor for transparency)
-- **Windows:** `.\target\release\snowcat.exe`
 
 ## Config
 
