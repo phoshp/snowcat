@@ -134,6 +134,14 @@ mod linux_tray {
                     }),
                     ..Default::default()
                 }),
+                MenuItem::Checkmark(CheckmarkItem {
+                    label: "Start at Login".into(),
+                    checked: cfg.autostart,
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = this.tx.send(MenuAction::ToggleAutostart);
+                    }),
+                    ..Default::default()
+                }),
                 MenuItem::Separator,
                 MenuItem::Standard(StandardItem {
                     label: "Quit".into(),
@@ -186,7 +194,8 @@ mod windows_tray {
     const CMD_PALETTE: usize = 1001;
     const CMD_CLEAR: usize = 1002;
     const CMD_PAUSE: usize = 1003;
-    const CMD_QUIT: usize = 1004;
+    const CMD_AUTOSTART: usize = 1004;
+    const CMD_QUIT: usize = 1005;
 
     struct TrayCtx {
         tx: Sender<MenuAction>,
@@ -331,6 +340,7 @@ mod windows_tray {
                     let s_pal = to_wide(&format!("Cat: {}", cfg.palette.label()));
                     let s_clear = to_wide("Clear Snow");
                     let s_pause = to_wide("Pause");
+                    let s_auto = to_wide("Start at Login");
                     let s_quit = to_wide("Quit");
 
                     let _ = AppendMenuW(hmenu, MF_STRING, CMD_PALETTE, PCWSTR(s_pal.as_ptr()));
@@ -340,6 +350,12 @@ mod windows_tray {
                         MF_STRING | if cfg.paused { MF_CHECKED } else { MF_UNCHECKED },
                         CMD_PAUSE,
                         PCWSTR(s_pause.as_ptr()),
+                    );
+                    let _ = AppendMenuW(
+                        hmenu,
+                        MF_STRING | if cfg.autostart { MF_CHECKED } else { MF_UNCHECKED },
+                        CMD_AUTOSTART,
+                        PCWSTR(s_auto.as_ptr()),
                     );
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                     let _ = AppendMenuW(hmenu, MF_STRING, CMD_QUIT, PCWSTR(s_quit.as_ptr()));
@@ -362,6 +378,7 @@ mod windows_tray {
                         CMD_PALETTE => Some(MenuAction::CyclePalette),
                         CMD_CLEAR => Some(MenuAction::ClearSnowNow),
                         CMD_PAUSE => Some(MenuAction::TogglePause),
+                        CMD_AUTOSTART => Some(MenuAction::ToggleAutostart),
                         CMD_QUIT => Some(MenuAction::Quit),
                         _ => None,
                     };

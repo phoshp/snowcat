@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod autostart;
 mod config;
 mod gpu_renderer;
 mod menu;
@@ -46,6 +47,7 @@ fn save_window_snow(
 
 fn main() {
     let mut cfg = AppConfig::load();
+    autostart::sync(cfg.autostart);
     let tray = TrayHandle::spawn(&cfg);
     let mut overlay = match create_overlay() {
         Ok(o) => o,
@@ -324,6 +326,10 @@ fn apply_menu_action(
             }
         }
         MenuAction::TogglePause => cfg.paused = !cfg.paused,
+        MenuAction::ToggleAutostart => {
+            cfg.autostart = !cfg.autostart;
+            autostart::sync(cfg.autostart);
+        }
         MenuAction::Quit => return true,
     }
     cfg.save();

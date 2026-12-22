@@ -7,6 +7,7 @@ pub enum MenuAction {
     SetPalette(CatPalette),
     ClearSnowNow,
     TogglePause,
+    ToggleAutostart,
     Quit,
 }
 

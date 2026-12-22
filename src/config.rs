@@ -43,6 +43,7 @@ impl CatPalette {
 pub struct AppConfig {
     pub palette: CatPalette,
     pub paused: bool,
+    pub autostart: bool,
 }
 
 impl Default for AppConfig {
@@ -50,6 +51,7 @@ impl Default for AppConfig {
         Self {
             palette: CatPalette::OrangeTabby,
             paused: false,
+            autostart: true,
         }
     }
 }
