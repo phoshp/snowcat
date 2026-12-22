@@ -80,6 +80,32 @@ impl FrameBuffer {
         }
     }
 
+    pub fn draw_soft_dot(&mut self, cx: f32, cy: f32, radius: f32, alpha: f32, rgb: (u8, u8, u8)) {
+        if alpha <= 0.01 {
+            return;
+        }
+        let r = radius.clamp(0.85, 2.4);
+        let ext = (r * 1.35).ceil() as i32;
+        let ix = cx.round() as i32;
+        let iy = cy.round() as i32;
+        let inner = r * 0.42;
+        let outer = r * 1.25;
+        for py in (iy - ext)..=(iy + ext) {
+            let dy = (py as f32 + 0.5) - cy;
+            for px in (ix - ext)..=(ix + ext) {
+                let dx = (px as f32 + 0.5) - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < outer {
+                    let core = 1.0 - smoothstep(inner, outer, d);
+                    let a = (core * alpha * 255.0).round() as u8;
+                    if a > 2 {
+                        self.blend_pixel(px, py, Rgba(rgb.0, rgb.1, rgb.2, a));
+                    }
+                }
+            }
+        }
+    }
+
     pub fn draw_sprite_frame(
         &mut self,
         frame: &SpriteFrame,
@@ -174,7 +200,7 @@ impl FrameBuffer {
             }
         }
 
-        // Rotating texture dimples + snow crest highlight so the snowball visibly rolls!
+        // Rotating texture dimples + highlight so the snowball visibly rolls
         if r >= 3 {
             let orbit = (r as f32) * 0.52;
             for k in 0..3 {
@@ -206,21 +232,98 @@ impl FrameBuffer {
     }
 }
 
-/// Renders only the crisp foreground layer (cat, rolling snowballs, particles, context menu)
-/// composited on top of the wgpu WGSL snow shader.
-pub fn render_sprites_and_ui(
-    fb: &mut FrameBuffer,
-    sim: &Simulation,
-    cfg: &AppConfig,
-    menu: &ContextMenu,
-) {
-    let px_w = sim.overlay_w_logical as u32;
-    let px_h = sim.overlay_h_logical as u32;
-    fb.resize_and_clear(px_w, px_h);
-    draw_sprites_and_ui_onto(fb, sim, cfg, menu);
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
-/// Full CPU fallback renderer (used only if no wgpu GPU adapter is available).
+#[inline]
+fn hash21(px: f32, py: f32) -> f32 {
+    let mut qx = (px * 123.34).fract();
+    let mut qy = (py * 456.21).fract();
+    if qx < 0.0 {
+        qx += 1.0;
+    }
+    if qy < 0.0 {
+        qy += 1.0;
+    }
+    let d = qx * (qx + 45.32) + qy * (qy + 45.32);
+    qx += d;
+    qy += d;
+    let r = (qx * qy).fract();
+    if r < 0.0 { r + 1.0 } else { r }
+}
+
+#[inline]
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Fast cell-iterated port of `tiny_snow_layer` from the WGSL shader.
+/// Stamps only active grid cells (~60-100 per layer) with identical fade, wind, and twinkle.
+fn draw_atmospheric_snow_layer(
+    fb: &mut FrameBuffer,
+    sim: &Simulation,
+    cell_size: f32,
+    speed: f32,
+    seed: f32,
+    max_r: f32,
+    brightness: f32,
+) {
+    let win_left = sim.win_left_logical;
+    let win_right = win_left + sim.win_width_logical as f32;
+    let surface_y = sim.surface_y_logical;
+    let time = sim.time;
+
+    let cy_min = ((-time * speed) / cell_size).floor() as i32 - 1;
+    let cy_max = ((surface_y - time * speed) / cell_size).ceil() as i32 + 1;
+    let cx_min = ((win_left - cell_size) / cell_size).floor() as i32;
+    let cx_max = ((win_right + cell_size) / cell_size).ceil() as i32;
+
+    for cy in cy_min..=cy_max {
+        let cell_y = cy as f32;
+        for cx in cx_min..=cx_max {
+            let cell_x = cx as f32;
+            let h = hash21(cell_x + seed, cell_y + seed);
+            if h > 0.18 {
+                continue;
+            }
+            let ox = (hash21(cell_x + seed + 13.7, cell_y + seed + 13.7) - 0.5) * cell_size * 0.65;
+            let oy = (hash21(cell_x + seed + 29.3, cell_y + seed + 29.3) - 0.5) * cell_size * 0.65;
+
+            let py = (cell_y + 0.5) * cell_size + oy + time * speed;
+            if py < 0.0 || py >= surface_y {
+                continue;
+            }
+            let wind = (time * 0.9 + py * 0.02 + seed).sin() * (cell_size * 0.22);
+            let px = (cell_x + 0.5) * cell_size + ox - wind;
+            if px < win_left || px > win_right {
+                continue;
+            }
+
+            let col = ((px - win_left).floor() as usize).min(sim.snow_columns.len().saturating_sub(1));
+            let snow_top = surface_y - sim.snow_columns.get(col).copied().unwrap_or(0.0);
+            if py >= snow_top {
+                continue;
+            }
+
+            let tf = smoothstep(0.0, 28.0, py);
+            let top_fade = tf * tf;
+            let edge_fade = smoothstep(0.0, 22.0, px - win_left)
+                * smoothstep(0.0, 22.0, win_right - px);
+            let twinkle = 0.78 + 0.22 * (time * 4.0 + h * 40.0).sin();
+            let alpha = (top_fade * edge_fade * twinkle * brightness).clamp(0.0, 0.95);
+            if alpha <= 0.01 {
+                continue;
+            }
+            let r = mix(0.85, max_r, hash21(cell_x + seed + 7.1, cell_y + seed + 7.1));
+            fb.draw_soft_dot(px, py, r, alpha, (242, 250, 255));
+        }
+    }
+}
+
+/// Full CPU renderer preserving every visual effect from the WGSL shader at ultra-low RAM (~10-15 MB).
 pub fn render_scene(
     fb: &mut FrameBuffer,
     sim: &Simulation,
@@ -231,60 +334,120 @@ pub fn render_scene(
     let px_h = sim.overlay_h_logical as u32;
     fb.resize_and_clear(px_w, px_h);
 
-    let surface_y = sim.surface_y_logical.round() as i32;
-    let win_left = sim.win_left_logical.round() as i32;
+    let win_left = sim.win_left_logical;
+    let win_right = win_left + sim.win_width_logical as f32;
+    let surface_y = sim.surface_y_logical;
+    let time = sim.time;
 
-    for f in &sim.snowflakes {
-        let tf = (f.y / 28.0).clamp(0.0, 1.0);
-        let alpha = (tf * tf * 220.0).round() as u8;
-        let lx = f.x.round() as i32;
-        let ly = f.y.round() as i32;
-        let sz = f.size as i32;
-        fb.fill_rect(lx, ly, sz, sz, Rgba(242, 249, 255, alpha));
-    }
+    // 1. Multi-layer atmospheric snowfall with smooth 28px top fade-in & 22px edge fade
+    draw_atmospheric_snow_layer(fb, sim, 22.0, 20.0, 1.3, 1.25, 0.55);
+    draw_atmospheric_snow_layer(fb, sim, 32.0, 34.0, 9.7, 1.95, 0.90);
 
-    let snow_top = Rgba(252, 254, 255, 250);
-    let snow_mid = Rgba(226, 240, 252, 245);
-    let snow_base = Rgba(190, 214, 236, 235);
-    for (i, &h_f) in sim.snow_columns.iter().enumerate() {
-        let h = h_f.round() as i32;
-        if h <= 0 {
+    // 2. Frosted snowbank with scalloped overhang, top halo, subsurface gradient, sparkles & lip shadow
+    let num_cols = sim.snow_columns.len();
+    for i in 0..num_cols {
+        let snow_h = sim.snow_columns[i];
+        if snow_h <= 0.4 {
             continue;
         }
-        let lx = win_left + i as i32;
-        for dy in 0..h {
-            let ly = surface_y - 1 - dy;
-            let color = if dy == h - 1 {
-                snow_top
-            } else if dy == 0 && h >= 2 {
-                snow_base
-            } else {
-                snow_mid
-            };
-            fb.blend_pixel(lx, ly, color);
+        let lx = win_left as i32 + i as i32;
+        let x_f = lx as f32 + 0.5;
+        let edge_taper =
+            smoothstep(0.0, 4.0, x_f - win_left) * smoothstep(0.0, 4.0, win_right - x_f);
+        if edge_taper <= 0.01 {
+            continue;
         }
-        let x_f = lx as f32;
+
         let wave = 0.5 + 0.5 * (x_f * 0.19 + (x_f * 0.065).sin() * 2.2).sin();
-        let overhang = ((h_f / 9.0).clamp(0.0, 1.0) * (1.5 + wave * 3.5)).round() as i32;
-        for dy in 0..overhang {
-            let color = if dy == overhang - 1 {
-                snow_base
-            } else {
-                snow_mid
-            };
-            fb.blend_pixel(lx, surface_y + dy, color);
+        let drip = 0.5 + 0.5 * (x_f * 0.48 + 1.3).sin();
+        let overhang = (snow_h / 9.0).clamp(0.0, 1.0) * (1.8 + wave * 3.0 + drip.powi(3) * 2.8);
+        let snow_top_y = surface_y - snow_h;
+        let snow_bottom_y = surface_y + overhang;
+        let total_h = (snow_h + overhang).max(1.0);
+
+        let y_start = (snow_top_y - 2.0).floor() as i32;
+        let y_end = (snow_bottom_y + 1.5).ceil() as i32;
+
+        for py in y_start..=y_end {
+            let y_f = py as f32 + 0.5;
+            let dist_below_top = y_f - snow_top_y;
+            if dist_below_top < 0.0 {
+                let halo = smoothstep(-2.0, 0.0, dist_below_top) * 0.16 * edge_taper;
+                let a = (halo * 255.0).round() as u8;
+                if a > 1 {
+                    fb.blend_pixel(lx, py, Rgba(214, 240, 255, a));
+                }
+            } else if y_f <= snow_bottom_y + 1.2 {
+                let bottom_aa = 1.0 - smoothstep(snow_bottom_y - 0.8, snow_bottom_y + 0.6, y_f);
+                let top_aa = smoothstep(0.0, 1.0, dist_below_top + 0.7);
+                let alpha = top_aa * bottom_aa * 0.96 * edge_taper;
+
+                if alpha > 0.01 {
+                    let depth = (dist_below_top / total_h).clamp(0.0, 1.0);
+                    let t1 = smoothstep(0.05, 0.52, depth);
+                    let t2 = smoothstep(0.52, 1.0, depth);
+                    let mut r = mix(mix(0.99, 0.89, t1), 0.74, t2);
+                    let mut g = mix(mix(0.996, 0.95, t1), 0.85, t2);
+                    let mut b = mix(mix(1.0, 0.995, t1), 0.96, t2);
+
+                    if y_f > surface_y {
+                        let drop_t = ((y_f - surface_y) / overhang.max(0.5)).clamp(0.0, 1.0);
+                        r = mix(r, 0.78, drop_t * 0.45);
+                        g = mix(g, 0.89, drop_t * 0.45);
+                        b = mix(b, 0.98, drop_t * 0.45);
+                    }
+
+                    let rim = 1.0 - smoothstep(0.0, 1.8, dist_below_top);
+                    r += 0.07 * rim;
+                    g += 0.08 * rim;
+                    b += 0.09 * rim;
+
+                    if y_f <= surface_y + 1.0 {
+                        let scx = (lx / 2) as f32;
+                        let scy = (py / 2) as f32;
+                        let sh = hash21(scx + 51.2, scy + 51.2);
+                        if sh > 0.94 {
+                            let tw = (time * 5.0 + sh * 80.0).sin().max(0.0).powi(6);
+                            r += 0.35 * tw;
+                            g += 0.45 * tw;
+                            b += 0.55 * tw;
+                        }
+                    }
+
+                    fb.blend_pixel(
+                        lx,
+                        py,
+                        Rgba(
+                            (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (alpha * 255.0).round() as u8,
+                        ),
+                    );
+                } else if y_f > snow_bottom_y && y_f <= snow_bottom_y + 1.2 {
+                    let sh_a =
+                        (1.0 - smoothstep(snow_bottom_y, snow_bottom_y + 1.2, y_f)) * 0.22 * edge_taper;
+                    let a = (sh_a * 255.0).round() as u8;
+                    if a > 1 {
+                        fb.blend_pixel(lx, py, Rgba(46, 66, 97, a));
+                    }
+                }
+            }
         }
     }
 
+    // 3. Soft anti-aliased physics snowflakes (with smooth 28px top fade-in) & pushed snow spray
+    for f in &sim.snowflakes {
+        let tf = (f.y / 28.0).clamp(0.0, 1.0);
+        let smooth_a = tf * tf * 0.85;
+        if smooth_a > 0.01 {
+            fb.draw_soft_dot(f.x, f.y, (f.size as f32) * 0.85, smooth_a, (245, 252, 255));
+        }
+    }
     for p in &sim.falling_snow {
-        let alpha = (p.alpha.clamp(0.0, 1.0) * 245.0).round() as u8;
-        fb.fill_rect(
-            p.x.round() as i32,
-            p.y.round() as i32,
-            p.size as i32,
-            p.size as i32,
-            Rgba(242, 249, 255, alpha),
-        );
+        if p.alpha > 0.02 {
+            fb.draw_soft_dot(p.x, p.y, p.size as f32, p.alpha, (245, 252, 255));
+        }
     }
 
     draw_sprites_and_ui_onto(fb, sim, cfg, menu);
@@ -298,7 +461,7 @@ fn draw_sprites_and_ui_onto(
 ) {
     let surface_y = sim.surface_y_logical.round() as i32;
 
-    // 1. Launched rolling snowballs tumbling off the window edges
+    // 1. Launched rolling snowballs & shattered mini-chunks
     for b in &sim.launched_snowballs {
         fb.draw_snowball(b.x, b.y, b.radius, b.angle, b.alpha);
     }
@@ -308,7 +471,7 @@ fn draw_sprites_and_ui_onto(
         fb.draw_snowball(bx, by, radius, sim.snowball_angle, 1.0);
     }
 
-    // 3. PixelLab 48x48 Cat (clipped at surface_y while climbing up from behind the window!)
+    // 3. PixelLab 48x48 Cat (clipped at surface_y while climbing up from behind the window)
     let pose = sim.current_pose();
     let frame = cat_frame(pose, sim.anim_frame);
     let sway = if sim.state == CatState::Held {
@@ -327,7 +490,7 @@ fn draw_sprites_and_ui_onto(
 
     fb.draw_sprite_frame(frame, cat_origin_x, cat_origin_y, flip_x, cfg.palette, clip_y);
 
-    // 4. Floating particles (Hearts, Zzz, Sparkles)
+    // 4. Floating particles (Hearts, Zzz, Sparkles, Exclamation)
     for p in &sim.particles {
         let fade = 1.0 - (p.life / p.max_life).clamp(0.0, 1.0);
         let lx = p.x.round() as i32;
@@ -356,7 +519,6 @@ fn draw_sprites_and_ui_onto(
                 let a = (fade * 255.0).round() as u8;
                 let outline = Rgba(42, 18, 22, a);
                 let fill = Rgba(255, 86, 86, a);
-                // Crisp outlined '!' bar + dot
                 fb.fill_rect(lx - 2, ly - 1, 4, 8, outline);
                 fb.fill_rect(lx - 1, ly, 2, 6, fill);
                 fb.fill_rect(lx - 2, ly + 8, 4, 4, outline);
