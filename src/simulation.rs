@@ -9,6 +9,9 @@ pub const TOP_HEIGHT_LOGICAL: i32 = 56;
 pub const TITLEBAR_BOTTOM_LOGICAL: i32 = 46;
 pub const BOTTOM_DROP_LOGICAL: i32 = 44;
 const SNOW_SPAWN_RATE_PER_100PX: f32 = 6.0; // Normal snow intensity
+const SNOW_SHED_THRESHOLD: f32 = 10.5;
+const SNOW_SHED_INTERVAL: f32 = 0.22;
+const MAX_FALLING_SNOW_PARTICLES: usize = 180;
 
 #[derive(Debug, Clone)]
 pub struct Snowflake {
@@ -104,6 +107,7 @@ pub struct Simulation {
     pub time: f32,
 
     spawn_accum: f32,
+    shed_accum: f32,
     zzz_accum: f32,
     pet_count: u8,
     pet_decay_timer: f32,
@@ -137,6 +141,7 @@ impl Simulation {
             snowball_angle: 0.0,
             time: 0.0,
             spawn_accum: 0.0,
+            shed_accum: 0.0,
             zzz_accum: 0.0,
             pet_count: 0,
             pet_decay_timer: 0.0,
@@ -391,6 +396,7 @@ impl Simulation {
         }
 
         self.update_snowfall(dt);
+        self.update_snow_shedding(dt);
         self.update_falling_snow(dt);
         self.update_launched_snowballs(dt);
         self.update_particles(dt);
@@ -478,6 +484,85 @@ impl Simulation {
                     self.snow_columns[i] += transfer;
                     self.snow_columns[i + 1] -= transfer;
                 }
+            }
+        }
+    }
+
+    fn update_snow_shedding(&mut self, dt: f32) {
+        self.shed_accum += dt;
+        if self.shed_accum < SNOW_SHED_INTERVAL {
+            return;
+        }
+        self.shed_accum -= SNOW_SHED_INTERVAL;
+
+        let len = self.snow_columns.len();
+        if len < 8 {
+            return;
+        }
+
+        // Scan in segments so wide windows can shed from multiple heavy piles.
+        const SEGMENT_WIDTH: usize = 36;
+        let mut shed_peaks: Vec<(usize, f32)> = Vec::new();
+        let mut start = 0;
+        while start < len {
+            let end = (start + SEGMENT_WIDTH).min(len);
+            let mut best_col = start;
+            let mut best_h = 0.0f32;
+            for col in start..end {
+                let h = self.snow_columns[col];
+                if h > best_h {
+                    best_h = h;
+                    best_col = col;
+                }
+            }
+            if best_h >= SNOW_SHED_THRESHOLD {
+                let excess = ((best_h - SNOW_SHED_THRESHOLD)
+                    / (MAX_SNOW_HEIGHT - SNOW_SHED_THRESHOLD).max(0.5))
+                .clamp(0.0, 1.0);
+                let slump_prob = 0.28 + 0.57 * excess;
+                if fastrand::f32() < slump_prob {
+                    shed_peaks.push((best_col, best_h));
+                }
+            }
+            start = end;
+        }
+
+        let win_left = self.win_left_logical;
+        let surface_y = self.surface_y_logical;
+
+        for (peak_col, peak_h) in shed_peaks {
+            let radius = 5 + fastrand::usize(0..4); // 5..8 px half-width
+            let drop_center = 3.0 + fastrand::f32() * 2.2;
+            let r_f = radius as f32;
+
+            for off in -(radius as isize)..=(radius as isize) {
+                let idx = peak_col as isize + off;
+                if idx >= 0 && (idx as usize) < len {
+                    let t = (off.abs() as f32) / (r_f + 1.0);
+                    let falloff = (1.0 - t * t).max(0.0);
+                    let col = idx as usize;
+                    self.snow_columns[col] =
+                        (self.snow_columns[col] - drop_center * falloff).max(0.0);
+                }
+            }
+
+            let count = 4 + fastrand::usize(0..4);
+            for _ in 0..count {
+                if self.falling_snow.len() >= MAX_FALLING_SNOW_PARTICLES {
+                    break;
+                }
+                let jitter_x = (fastrand::f32() - 0.5) * (r_f * 1.6);
+                let spawn_x = (win_left + peak_col as f32 + jitter_x)
+                    .clamp(win_left + 1.0, win_left + (len as f32) - 1.0);
+                let spawn_y = surface_y - peak_h * (0.25 + fastrand::f32() * 0.55);
+                self.falling_snow.push(FallingSnow {
+                    x: spawn_x,
+                    y: spawn_y,
+                    vx: (fastrand::f32() - 0.5) * 18.0,
+                    vy: 6.0 + fastrand::f32() * 14.0,
+                    size: if fastrand::u8(0..3) == 0 { 2 } else { 1 },
+                    alpha: 0.95,
+                });
             }
         }
     }
@@ -919,23 +1004,65 @@ impl Simulation {
         if len < 8 {
             return None;
         }
-        let mut best_col = 0usize;
-        let mut best_score = 0.0f32;
+
+        // Verify there is a meaningful pile worth clearing.
+        let mut peak_avg = 0.0f32;
         for i in 0..len {
             let start = i.saturating_sub(3);
             let end = (i + 4).min(len);
             let sum: f32 = self.snow_columns[start..end].iter().sum();
             let avg = sum / ((end - start) as f32);
-            if avg > best_score {
-                best_score = avg;
-                best_col = i;
+            if avg > peak_avg {
+                peak_avg = avg;
             }
         }
-        if best_score < 1.5 {
+        if peak_avg < 1.5 {
             return None;
         }
-        let push_dir = if best_col < len / 2 { -1 } else { 1 };
-        Some((best_col, push_dir))
+
+        // Prefix sums allow O(1) total snow queries for any left/right sweep.
+        let mut prefix = Vec::with_capacity(len + 1);
+        prefix.push(0.0f32);
+        let mut running = 0.0f32;
+        for &h in &self.snow_columns {
+            running += h;
+            prefix.push(running);
+        }
+        let total_snow = running;
+        let cat_col = (self.cat_x - self.win_left_logical).clamp(0.0, (len - 1) as f32);
+
+        let mut best_target: Option<(usize, i8)> = None;
+        let mut best_score = 0.0f32;
+
+        // Evaluate candidate sweep start columns where snow actually exists.
+        // Score favors clearing the most snow per unit of push + walk distance,
+        // so the cat starts at the inner edge of a snow bank and sweeps toward the nearer edge.
+        for col in 0..len {
+            if self.snow_columns[col] < 1.0 {
+                continue;
+            }
+            let walk_dist = (cat_col - col as f32).abs();
+
+            // Option A: push right (clears col..len off the right edge)
+            let right_snow = total_snow - prefix[col];
+            let right_push_dist = (len - col) as f32;
+            let right_score = right_snow / (right_push_dist + walk_dist + 12.0);
+            if right_score > best_score {
+                best_score = right_score;
+                best_target = Some((col, 1));
+            }
+
+            // Option B: push left (clears 0..=col off the left edge)
+            let left_snow = prefix[col + 1];
+            let left_push_dist = (col + 1) as f32;
+            let left_score = left_snow / (left_push_dist + walk_dist + 12.0);
+            if left_score > best_score {
+                best_score = left_score;
+                best_target = Some((col, -1));
+            }
+        }
+
+        best_target
     }
 }
 
@@ -1034,5 +1161,57 @@ mod tests {
         sim.resize_for_window(300, false, true);
         sim.restore_snow(&saved);
         assert!((sim.snow_columns[50] - 9.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn heavy_snow_sheds_automatically() {
+        let mut sim = Simulation::new(300, false);
+        sim.state = CatState::Sleeping;
+        sim.state_timer = 30.0;
+        sim.cat_y = sim.surface_y_logical;
+
+        for col in 120..160 {
+            sim.snow_columns[col] = MAX_SNOW_HEIGHT;
+        }
+        let initial_sum: f32 = sim.snow_columns[120..160].iter().sum();
+
+        let mut saw_falling = false;
+        for _ in 0..180 {
+            sim.step(1.0 / 60.0);
+            if !sim.falling_snow.is_empty() {
+                saw_falling = true;
+            }
+        }
+        let final_sum: f32 = sim.snow_columns[120..160].iter().sum();
+        assert!(
+            final_sum < initial_sum,
+            "heavy snow pile should shed some snow automatically"
+        );
+        assert!(
+            saw_falling,
+            "shedding snow should spawn falling snow particles"
+        );
+    }
+
+    #[test]
+    fn right_side_snow_bank_pushes_right_from_inner_edge() {
+        let mut sim = Simulation::new(800, false);
+        sim.cat_x = sim.win_left_logical + 200.0;
+        sim.cat_y = sim.surface_y_logical;
+        sim.state = CatState::Idle;
+
+        // Heavy snow bank spanning slightly left of center all the way to the right edge
+        for col in 350..790 {
+            sim.snow_columns[col] = 10.0;
+        }
+
+        let (target_col, push_dir) = sim
+            .find_deepest_snow_target()
+            .expect("should find snow bank target");
+        assert_eq!(push_dir, 1, "should push right to clear the whole right-side bank");
+        assert!(
+            (345..=370).contains(&target_col),
+            "should start near the inner edge of the bank, got {target_col}"
+        );
     }
 }
