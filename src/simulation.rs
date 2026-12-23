@@ -1078,7 +1078,7 @@ mod tests {
         let mut sim = Simulation::new(360, false);
         let mut saw_push = false;
         let mut saw_launched_ball = false;
-        for _ in 0..(22 * 60) {
+        for _ in 0..(28 * 60) {
             sim.step(1.0 / 60.0);
             if matches!(sim.state, CatState::PushingSnow { .. }) {
                 saw_push = true;

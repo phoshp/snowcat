@@ -80,24 +80,48 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package Linux desktop integrations
         run: |
-          cat <<'EOF' > release_notes.md
-          Pure-CPU renderer with single-instance lock, low RAM usage, and full visual effects.
+          tar -czf dist/snowcat-gnome-extension.tar.gz -C gnome-extension snowcat@snowcat.dev
+          tar -czf dist/snowcat-kwin-script.tar.gz -C kwin-script snowcat
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > changelog_section.md
+
+          if [ -s changelog_section.md ]; then
+            cat changelog_section.md > release_notes.md
+          else
+            echo "Release ${GITHUB_REF_NAME}" > release_notes.md
+          fi
+
+          cat <<'EOF' >> release_notes.md
 
           ### Downloads
           - **Windows Installer:** `SnowCat-Setup-x86_64.exe`
           - **Windows Portable:** `snowcat-windows-x86_64.exe`
-          - **Linux (X11/XWayland):** `snowcat-linux-x86_64`
+          - **Linux (Wayland & X11):** `snowcat-linux-x86_64`
+          - **GNOME Wayland Extension (45–50):** `snowcat-gnome-extension.tar.gz`
+          - **KDE Plasma Wayland KWin Script:** `snowcat-kwin-script.tar.gz`
           EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           gh release create "${GITHUB_REF_NAME}" dist/* \
             -R "${GITHUB_REPOSITORY}" \
             --title "${GITHUB_REF_NAME}" \
