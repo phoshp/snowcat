@@ -135,9 +135,11 @@ export default class SnowCatExtension extends Extension {
 
         this._trackedWinId = null;
         this._trackedWin = null;
+        this._trackedActor = null;
         this._trackedOffsetX = 0;
         this._trackedOffsetY = 0;
         this._trackedSignals = [];
+        this._trackedActorSignals = [];
 
         this._displaySignals = [];
         this._windowSignals = new Map();
@@ -502,14 +504,22 @@ export default class SnowCatExtension extends Extension {
         case MSG_SET_GEOMETRY: {
             if (payload.length < 16)
                 return;
-            this._overlayX = view.getInt32(0, true);
-            this._overlayY = view.getInt32(4, true);
+            const reqX = view.getInt32(0, true);
+            const reqY = view.getInt32(4, true);
             this._overlayW = Math.max(1, view.getUint32(8, true));
             this._overlayH = Math.max(1, view.getUint32(12, true));
-            if (this._overlayActor) {
-                this._overlayActor.set_position(this._overlayX, this._overlayY);
-                this._overlayActor.set_size(this._overlayW, this._overlayH);
+            if (this._trackedWin && !this._dragging) {
+                // Keep position locked synchronously to Mutter's live frame rect
+                // so stale IPC coordinates never pull the overlay backwards during drags.
+                this._snapToTracked(false);
+            } else {
+                this._overlayX = reqX;
+                this._overlayY = reqY;
+                if (this._overlayActor)
+                    this._overlayActor.set_position(this._overlayX, this._overlayY);
             }
+            if (this._overlayActor)
+                this._overlayActor.set_size(this._overlayW, this._overlayH);
             if (this._imageActor)
                 this._imageActor.set_size(this._overlayW, this._overlayH);
             break;
@@ -582,12 +592,22 @@ export default class SnowCatExtension extends Extension {
                     if (win) {
                         this._trackedWin = win;
                         this._trackedSignals.push(
-                            win.connect('position-changed', () => this._snapToTracked()),
-                            win.connect('size-changed', () => this._snapToTracked())
+                            win.connect('position-changed', () => this._snapToTracked(true)),
+                            win.connect('size-changed', () => this._snapToTracked(true))
                         );
+                        const actor = win.get_compositor_private?.();
+                        if (actor) {
+                            this._trackedActor = actor;
+                            this._trackedActorSignals.push(
+                                actor.connect('notify::x', () => this._snapToTracked(false)),
+                                actor.connect('notify::y', () => this._snapToTracked(false)),
+                                actor.connect('notify::allocation', () => this._snapToTracked(false))
+                            );
+                        }
                     }
                 }
             }
+            this._snapToTracked(false);
             break;
         }
         case MSG_TRAY_SYNC: {
@@ -649,20 +669,25 @@ export default class SnowCatExtension extends Extension {
         }
     }
 
-    _snapToTracked() {
+    _snapToTracked(notifyClient = true) {
         if (!this._trackedWin || !this._overlayActor || this._dragging)
             return;
         try {
             const rect = this._trackedWin.get_frame_rect();
             if (!rect)
                 return;
-            this._overlayX = Math.round(rect.x) + this._trackedOffsetX;
-            this._overlayY = Math.round(rect.y) + this._trackedOffsetY;
-            this._overlayActor.set_position(this._overlayX, this._overlayY);
+            const nx = Math.round(rect.x) + this._trackedOffsetX;
+            const ny = Math.round(rect.y) + this._trackedOffsetY;
+            if (nx !== this._overlayX || ny !== this._overlayY) {
+                this._overlayX = nx;
+                this._overlayY = ny;
+                this._overlayActor.set_position(nx, ny);
+            }
         } catch (_e) {
             // Window may have been destroyed
         }
-        this._scheduleSendWindows();
+        if (notifyClient)
+            this._scheduleSendWindows();
     }
 
     _clearHitActors() {
@@ -789,8 +814,19 @@ export default class SnowCatExtension extends Extension {
                 }
             }
         }
+        if (this._trackedActor) {
+            for (const id of this._trackedActorSignals) {
+                try {
+                    this._trackedActor.disconnect(id);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+        }
         this._trackedWin = null;
+        this._trackedActor = null;
         this._trackedSignals = [];
+        this._trackedActorSignals = [];
     }
 
     _connectDisplaySignals() {

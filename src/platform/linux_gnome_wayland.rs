@@ -58,6 +58,7 @@ pub struct GnomeWaylandOverlay {
     last_rects: Vec<Rect>,
     last_tracked: (Option<u64>, i32, i32),
     last_icon_palette: Option<CatPalette>,
+    windows_dirty: bool,
     disconnected: bool,
 }
 
@@ -86,6 +87,7 @@ impl GnomeWaylandOverlay {
             last_rects: Vec::new(),
             last_tracked: (None, 0, 0),
             last_icon_palette: None,
+            windows_dirty: false,
             disconnected: false,
         })
     }
@@ -225,6 +227,7 @@ impl GnomeWaylandOverlay {
                 }
                 self.active_win_id = if has_active { Some(active_id) } else { None };
                 self.windows = windows;
+                self.windows_dirty = true;
             }
             EVT_MOUSE => {
                 if payload.len() < 17 {
@@ -396,7 +399,8 @@ impl PlatformOverlay for GnomeWaylandOverlay {
         loop {
             self.drain_socket();
             let now = Instant::now();
-            if now >= deadline || !self.pending_events.is_empty() {
+            if now >= deadline || !self.pending_events.is_empty() || self.windows_dirty {
+                self.windows_dirty = false;
                 break;
             }
             let remaining_ms = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
