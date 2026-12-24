@@ -8,6 +8,10 @@
   A lightweight desktop pet written in Rust. Snow falls onto the top edge of your active window, and a pixel-art cat climbs onto it and rolls snowballs off the sides.
 </p>
 
+<p align="center">
+  <img src=".github/snowcat_final.gif" alt="SnowCat Demo" />
+</p>
+
 Supports **Windows (Win32)** and **Linux** (**GNOME Wayland**, **KDE Plasma Wayland**, **Hyprland**, **Sway**, and **X11 / XWayland**).
 
 ## Features
