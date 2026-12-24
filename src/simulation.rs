@@ -373,8 +373,24 @@ impl Simulation {
         }
     }
 
+    /// Returns `true` when smooth 30 FPS motion is noticeable (cat moving/dragging/panicking
+    /// or active snowballs / falling snow bursts). Calm idle/nap states run comfortably at 15 FPS.
+    pub fn is_high_activity(&self) -> bool {
+        matches!(
+            self.state,
+            CatState::ClimbingIn
+                | CatState::Dropping
+                | CatState::WalkingToSnow { .. }
+                | CatState::PushingSnow { .. }
+                | CatState::Panicking { .. }
+                | CatState::Happy
+                | CatState::Held
+        ) || !self.launched_snowballs.is_empty()
+            || !self.falling_snow.is_empty()
+    }
+
     pub fn step(&mut self, dt: f32) {
-        let dt = dt.clamp(0.001, 0.05);
+        let dt = dt.clamp(0.001, 0.10);
         self.time += dt;
 
         let frame_period = match self.state {

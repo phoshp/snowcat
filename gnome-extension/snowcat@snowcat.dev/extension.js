@@ -18,6 +18,7 @@ const MSG_FOCUS_WINDOW = 0x05;
 const MSG_SET_TRACKED = 0x06;
 const MSG_TRAY_SYNC = 0x07;
 const MSG_TRAY_ICON = 0x08;
+const MSG_FRAME_SHM = 0x09;
 
 const EVT_WINDOWS = 0x10;
 const EVT_MOUSE = 0x11;
@@ -41,6 +42,13 @@ function socketPath() {
     if (runtimeDir && runtimeDir.length > 0)
         return GLib.build_filenamev([runtimeDir, 'snowcat.sock']);
     return `/tmp/snowcat-${GLib.get_user_name()}.sock`;
+}
+
+function shmPath() {
+    const runtimeDir = GLib.get_user_runtime_dir();
+    if (runtimeDir && runtimeDir.length > 0)
+        return GLib.build_filenamev([runtimeDir, 'snowcat-fb.shm']);
+    return `/tmp/snowcat-fb-${GLib.get_user_name()}.shm`;
 }
 
 function getCoglContext() {
@@ -113,6 +121,10 @@ function serializeWindow(win) {
 export default class SnowCatExtension extends Extension {
     enable() {
         this._sockPath = socketPath();
+        this._shmPath = shmPath();
+        this._shmFile = null;
+        this._shmBytes = null;
+        this._shmLen = 0;
         this._service = null;
         this._conn = null;
         this._outStream = null;
@@ -393,6 +405,9 @@ export default class SnowCatExtension extends Extension {
         if (this._overlayActor)
             this._overlayActor.visible = false;
         this._overlayVisible = false;
+        this._shmBytes = null;
+        this._shmFile = null;
+        this._shmLen = 0;
 
         if (this._readCancelled) {
             this._readCancelled.cancel();
@@ -564,7 +579,35 @@ export default class SnowCatExtension extends Extension {
             if (payload.length < 8 + expected)
                 return;
             const pixels = payload.subarray(8, 8 + expected);
-            this._presentFrame(w, h, pixels);
+            this._presentFrame(w, h, GLib.Bytes.new(pixels));
+            break;
+        }
+        case MSG_FRAME_SHM: {
+            if (payload.length < 12)
+                return;
+            const w = view.getUint32(0, true);
+            const h = view.getUint32(4, true);
+            const byteLen = view.getUint32(8, true);
+            const offset = payload.length >= 16 ? view.getUint32(12, true) : 0;
+            const expected = w * h * 4;
+            if (expected === 0 || byteLen < offset + expected)
+                return;
+            try {
+                if (!this._shmFile || this._shmLen < byteLen) {
+                    this._shmFile = GLib.MappedFile.new(this._shmPath, false);
+                    this._shmLen = this._shmFile.get_length();
+                    this._shmBytes = this._shmFile.get_bytes();
+                }
+                if (this._shmBytes && this._shmLen >= offset + expected) {
+                    const viewBytes = GLib.Bytes.new_from_bytes(this._shmBytes, offset, expected);
+                    this._presentFrame(w, h, viewBytes);
+                }
+            } catch (e) {
+                this._shmFile = null;
+                this._shmBytes = null;
+                this._shmLen = 0;
+                console.error(`SnowCat: failed to map SHM frame: ${e}`);
+            }
             break;
         }
         case MSG_FOCUS_WINDOW: {
@@ -601,7 +644,11 @@ export default class SnowCatExtension extends Extension {
                             this._trackedActorSignals.push(
                                 actor.connect('notify::x', () => this._snapToTracked(false)),
                                 actor.connect('notify::y', () => this._snapToTracked(false)),
-                                actor.connect('notify::allocation', () => this._snapToTracked(false))
+                                actor.connect('notify::allocation', () => this._snapToTracked(false)),
+                                actor.connect('destroy', () => {
+                                    this._trackedActor = null;
+                                    this._trackedActorSignals = [];
+                                })
                             );
                         }
                     }
@@ -641,8 +688,8 @@ export default class SnowCatExtension extends Extension {
         }
     }
 
-    _presentFrame(w, h, bgraBytes) {
-        if (!this._imageActor || w === 0 || h === 0)
+    _presentFrame(w, h, gbytes) {
+        if (!this._imageActor || w === 0 || h === 0 || !gbytes)
             return;
         const coglCtx = getCoglContext();
         if (!coglCtx)
@@ -654,7 +701,6 @@ export default class SnowCatExtension extends Extension {
                 this._imageW = w;
                 this._imageH = h;
             }
-            const gbytes = GLib.Bytes.new(bgraBytes);
             this._imageContent.set_bytes(
                 coglCtx,
                 gbytes,

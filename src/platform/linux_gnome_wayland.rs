@@ -3,10 +3,13 @@ use crate::menu::{MenuAction, Rect};
 use crate::platform::{OverlayEvent, PlatformOverlay, WindowInfo};
 use crate::renderer::FrameBuffer;
 use crate::sprites::{app_icon, recolor_pixel};
+use std::ffi::c_void;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::ptr;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -18,10 +21,15 @@ const MSG_FOCUS_WINDOW: u8 = 0x05;
 const MSG_SET_TRACKED: u8 = 0x06;
 const MSG_TRAY_SYNC: u8 = 0x07;
 const MSG_TRAY_ICON: u8 = 0x08;
+const MSG_FRAME_SHM: u8 = 0x09;
 
 const EVT_WINDOWS: u8 = 0x10;
 const EVT_MOUSE: u8 = 0x11;
 const EVT_MENU_ACTION: u8 = 0x12;
+
+const PROT_READ: i32 = 1;
+const PROT_WRITE: i32 = 2;
+const MAP_SHARED: i32 = 1;
 
 #[repr(C)]
 struct PollFd {
@@ -34,6 +42,15 @@ const POLLIN: i16 = 0x0001;
 extern "C" {
     fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
     fn getuid() -> u32;
+    fn mmap(
+        addr: *mut c_void,
+        length: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: isize,
+    ) -> *mut c_void;
+    fn munmap(addr: *mut c_void, length: usize) -> i32;
 }
 
 pub fn socket_path() -> PathBuf {
@@ -46,9 +63,109 @@ pub fn socket_path() -> PathBuf {
     PathBuf::from(format!("/tmp/snowcat-{uid}.sock"))
 }
 
+fn shm_path() -> PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir).join("snowcat-fb.shm");
+        }
+    }
+    let uid = unsafe { getuid() };
+    PathBuf::from(format!("/tmp/snowcat-fb-{uid}.shm"))
+}
+
+struct ShmFrameBuffer {
+    path: PathBuf,
+    file: File,
+    ptr: *mut u8,
+    mapped_len: usize,
+    slot_stride: usize,
+    slot: usize,
+}
+
+impl ShmFrameBuffer {
+    fn ensure_capacity(&mut self, frame_bytes: usize) -> Result<(), String> {
+        let needed_slot = ((frame_bytes + 65535) / 65536).max(1) * 65536;
+        let needed_total = needed_slot * 2;
+        if needed_total <= self.mapped_len && !self.ptr.is_null() {
+            return Ok(());
+        }
+        if !self.ptr.is_null() && self.mapped_len > 0 {
+            unsafe {
+                munmap(self.ptr as *mut c_void, self.mapped_len);
+            }
+            self.ptr = ptr::null_mut();
+            self.mapped_len = 0;
+        }
+        self.file
+            .set_len(needed_total as u64)
+            .map_err(|e| format!("Failed to resize SHM file: {e}"))?;
+        let raw = unsafe {
+            mmap(
+                ptr::null_mut(),
+                needed_total,
+                PROT_READ | PROT_WRITE,
+                MAP_SHARED,
+                self.file.as_raw_fd(),
+                0,
+            )
+        };
+        if raw == (-1isize as *mut c_void) || raw.is_null() {
+            return Err("mmap failed for GNOME SHM framebuffer".to_string());
+        }
+        self.ptr = raw as *mut u8;
+        self.mapped_len = needed_total;
+        self.slot_stride = needed_slot;
+        self.slot = 0;
+        Ok(())
+    }
+
+    fn new(initial_frame_bytes: usize) -> Result<Self, String> {
+        let path = shm_path();
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("Failed to open SHM file {}: {e}", path.display()))?;
+        let mut shm = Self {
+            path,
+            file,
+            ptr: ptr::null_mut(),
+            mapped_len: 0,
+            slot_stride: 0,
+            slot: 0,
+        };
+        shm.ensure_capacity(initial_frame_bytes)?;
+        Ok(shm)
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<(usize, usize), String> {
+        self.ensure_capacity(data.len())?;
+        let offset = self.slot * self.slot_stride;
+        self.slot ^= 1;
+        unsafe {
+            ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(offset), data.len());
+        }
+        Ok((offset, self.mapped_len))
+    }
+}
+
+impl Drop for ShmFrameBuffer {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() && self.mapped_len > 0 {
+            unsafe {
+                munmap(self.ptr as *mut c_void, self.mapped_len);
+            }
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 pub struct GnomeWaylandOverlay {
     stream: UnixStream,
     read_buf: Vec<u8>,
+    send_buf: Vec<u8>,
+    shm: Option<ShmFrameBuffer>,
     active_win_id: Option<u64>,
     windows: Vec<WindowInfo>,
     pending_events: Vec<OverlayEvent>,
@@ -78,6 +195,8 @@ impl GnomeWaylandOverlay {
         Ok(Self {
             stream,
             read_buf: Vec::with_capacity(64 * 1024),
+            send_buf: Vec::with_capacity(4096),
+            shm: ShmFrameBuffer::new(256 * 1024).ok(),
             active_win_id: None,
             windows: Vec::new(),
             pending_events: Vec::new(),
@@ -97,14 +216,15 @@ impl GnomeWaylandOverlay {
             return;
         }
         let len = payload.len() as u32;
-        let mut frame = Vec::with_capacity(5 + payload.len());
-        frame.push(msg_type);
-        frame.extend_from_slice(&len.to_le_bytes());
-        frame.extend_from_slice(payload);
+        self.send_buf.clear();
+        self.send_buf.reserve(5 + payload.len());
+        self.send_buf.push(msg_type);
+        self.send_buf.extend_from_slice(&len.to_le_bytes());
+        self.send_buf.extend_from_slice(payload);
 
         let mut offset = 0;
-        while offset < frame.len() {
-            match self.stream.write(&frame[offset..]) {
+        while offset < self.send_buf.len() {
+            match self.stream.write(&self.send_buf[offset..]) {
                 Ok(0) => {
                     self.disconnected = true;
                     self.pending_events.push(OverlayEvent::Quit);
@@ -112,7 +232,6 @@ impl GnomeWaylandOverlay {
                 }
                 Ok(n) => offset += n,
                 Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    // Wait briefly for socket buffer space
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 Err(_) => {
@@ -377,6 +496,17 @@ impl PlatformOverlay for GnomeWaylandOverlay {
     fn present(&mut self, fb: &FrameBuffer) {
         if self.last_visible != Some(true) || fb.width == 0 || fb.height == 0 {
             return;
+        }
+        if let Some(shm) = &mut self.shm {
+            if let Ok((offset, mapped_len)) = shm.write(&fb.data) {
+                let mut payload = [0u8; 16];
+                payload[0..4].copy_from_slice(&fb.width.to_le_bytes());
+                payload[4..8].copy_from_slice(&fb.height.to_le_bytes());
+                payload[8..12].copy_from_slice(&(mapped_len as u32).to_le_bytes());
+                payload[12..16].copy_from_slice(&(offset as u32).to_le_bytes());
+                self.send_msg(MSG_FRAME_SHM, &payload);
+                return;
+            }
         }
         let mut payload = Vec::with_capacity(8 + fb.data.len());
         payload.extend_from_slice(&fb.width.to_le_bytes());

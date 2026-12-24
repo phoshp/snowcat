@@ -5,11 +5,16 @@ use crate::sprites::{
     cat_frame, recolor_pixel, resolve_accessory_char, Rgba, SpriteFrame, CAT_W, HEART_SPRITE,
 };
 
-/// Software pixel buffer in premultiplied BGRA order (native for both Win32 DIB and X11 32-bit ARGB).
+/// Software pixel buffer in premultiplied BGRA order (native for Win32 DIB, X11 ARGB, and Wayland ARGB8888).
 pub struct FrameBuffer {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
+    dirty_min_x: i32,
+    dirty_min_y: i32,
+    dirty_max_x: i32,
+    dirty_max_y: i32,
+    prev_dirty: Option<(i32, i32, i32, i32)>,
 }
 
 impl FrameBuffer {
@@ -20,6 +25,11 @@ impl FrameBuffer {
             width: w,
             height: h,
             data: vec![0; (w as usize) * (h as usize) * 4],
+            dirty_min_x: i32::MAX,
+            dirty_min_y: i32::MAX,
+            dirty_max_x: -1,
+            dirty_max_y: -1,
+            prev_dirty: None,
         }
     }
 
@@ -31,14 +41,67 @@ impl FrameBuffer {
             self.width = w;
             self.height = h;
             self.data.resize(needed, 0);
+            self.data.fill(0);
+            self.prev_dirty = Some((0, 0, (w as i32) - 1, (h as i32) - 1));
+        } else if self.dirty_max_x >= self.dirty_min_x && self.dirty_max_y >= self.dirty_min_y {
+            let x0 = self.dirty_min_x.clamp(0, (w as i32) - 1) as usize;
+            let y0 = self.dirty_min_y.clamp(0, (h as i32) - 1) as usize;
+            let x1 = self.dirty_max_x.clamp(0, (w as i32) - 1) as usize;
+            let y1 = self.dirty_max_y.clamp(0, (h as i32) - 1) as usize;
+            let stride = (w as usize) * 4;
+            let row_bytes = (x1 - x0 + 1) * 4;
+            for y in y0..=y1 {
+                let start = y * stride + x0 * 4;
+                self.data[start..start + row_bytes].fill(0);
+            }
+            self.prev_dirty = Some((x0 as i32, y0 as i32, x1 as i32, y1 as i32));
+        } else {
+            self.prev_dirty = None;
         }
-        self.data.fill(0);
+        self.dirty_min_x = i32::MAX;
+        self.dirty_min_y = i32::MAX;
+        self.dirty_max_x = -1;
+        self.dirty_max_y = -1;
+    }
+
+    #[allow(dead_code)]
+    pub fn damage_rect(&self) -> (i32, i32, i32, i32) {
+        let mut min_x = self.dirty_min_x;
+        let mut min_y = self.dirty_min_y;
+        let mut max_x = self.dirty_max_x;
+        let mut max_y = self.dirty_max_y;
+        if let Some((px0, py0, px1, py1)) = self.prev_dirty {
+            min_x = min_x.min(px0);
+            min_y = min_y.min(py0);
+            max_x = max_x.max(px1);
+            max_y = max_y.max(py1);
+        }
+        if max_x < min_x || max_y < min_y {
+            return (0, 0, 0, 0);
+        }
+        let x0 = min_x.clamp(0, (self.width as i32) - 1);
+        let y0 = min_y.clamp(0, (self.height as i32) - 1);
+        let x1 = max_x.clamp(0, (self.width as i32) - 1);
+        let y1 = max_y.clamp(0, (self.height as i32) - 1);
+        (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
     }
 
     #[inline]
     pub fn blend_pixel(&mut self, x: i32, y: i32, color: Rgba) {
         if color.3 == 0 || x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;
+        }
+        if x < self.dirty_min_x {
+            self.dirty_min_x = x;
+        }
+        if x > self.dirty_max_x {
+            self.dirty_max_x = x;
+        }
+        if y < self.dirty_min_y {
+            self.dirty_min_y = y;
+        }
+        if y > self.dirty_max_y {
+            self.dirty_max_y = y;
         }
         let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
         let sa = color.3 as u32;
@@ -90,14 +153,29 @@ impl FrameBuffer {
         let iy = cy.round() as i32;
         let inner = r * 0.42;
         let outer = r * 1.25;
-        for py in (iy - ext)..=(iy + ext) {
+        let inner_sq = inner * inner;
+        let outer_sq = outer * outer;
+        let alpha_255 = alpha * 255.0;
+        let y_min = (iy - ext).max(0);
+        let y_max = (iy + ext).min(self.height as i32 - 1);
+        let x_min = (ix - ext).max(0);
+        let x_max = (ix + ext).min(self.width as i32 - 1);
+        for py in y_min..=y_max {
             let dy = (py as f32 + 0.5) - cy;
-            for px in (ix - ext)..=(ix + ext) {
+            let dy2 = dy * dy;
+            if dy2 >= outer_sq {
+                continue;
+            }
+            for px in x_min..=x_max {
                 let dx = (px as f32 + 0.5) - cx;
-                let d = (dx * dx + dy * dy).sqrt();
-                if d < outer {
-                    let core = 1.0 - smoothstep(inner, outer, d);
-                    let a = (core * alpha * 255.0).round() as u8;
+                let d2 = dx * dx + dy2;
+                if d2 < outer_sq {
+                    let core = if d2 <= inner_sq {
+                        1.0
+                    } else {
+                        1.0 - smoothstep(inner, outer, d2.sqrt())
+                    };
+                    let a = (core * alpha_255).round() as u8;
                     if a > 2 {
                         self.blend_pixel(px, py, Rgba(rgb.0, rgb.1, rgb.2, a));
                     }

@@ -19,7 +19,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tray::TrayHandle;
 
-const FRAME_TIME: Duration = Duration::from_millis(33); // ~30 FPS render; window moves are OS event-driven!
+const ACTIVE_FRAME_TIME: Duration = Duration::from_millis(33); // ~30 FPS during active movement/effects
+const CALM_FRAME_TIME: Duration = Duration::from_millis(66); // ~15 FPS while calm/napping
+const HIDDEN_FRAME_TIME: Duration = Duration::from_millis(120); // low-power polling when hidden/paused
 const DOUBLE_CLICK_MS: u128 = 360;
 const DRAG_THRESHOLD_PX: i32 = 5;
 const MAX_SAVED_WINDOWS: usize = 64;
@@ -314,8 +316,17 @@ fn main() {
             }
         }
 
-        // 5. Sleep at 0% CPU until next frame, waking instantly on OS window-move/mouse events!
-        let remaining = FRAME_TIME.saturating_sub(frame_start.elapsed());
+        // 5. Sleep at ~0% CPU until next frame, waking instantly on OS window-move/mouse events!
+        let target_frame_time = if tracked_win.map(|w| !w.is_fullscreen).unwrap_or(false) && !cfg.paused {
+            if is_dragging || context_menu.open || sim.is_high_activity() {
+                ACTIVE_FRAME_TIME
+            } else {
+                CALM_FRAME_TIME
+            }
+        } else {
+            HIDDEN_FRAME_TIME
+        };
+        let remaining = target_frame_time.saturating_sub(frame_start.elapsed());
         if !remaining.is_zero() {
             overlay.wait_for_events(remaining);
         }

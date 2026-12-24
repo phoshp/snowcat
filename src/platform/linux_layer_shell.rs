@@ -614,10 +614,13 @@ impl PlatformOverlay for LayerShellOverlay {
             }
         }
         if let Some(buf) = &mut self.shm_buf {
+            let (dx, dy, dw, dh) = fb.damage_rect();
+            if dw <= 0 || dh <= 0 {
+                return;
+            }
             buf.write_pixels(&fb.data);
             self.surface.attach(Some(&buf.buffer), 0, 0);
-            self.surface
-                .damage_buffer(0, 0, fb.width as i32, fb.height as i32);
+            self.surface.damage_buffer(dx, dy, dw, dh);
             self.surface.commit();
             let _ = self.conn.flush();
         }
