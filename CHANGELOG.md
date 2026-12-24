@@ -2,6 +2,18 @@
 
 All notable changes to SnowCat will be documented in this file.
 
+## [0.3.1] - 2026-12-24
+
+### Improved
+- **Zero-copy double-buffered SHM on GNOME Wayland:** Replaced per-frame Unix socket pixel copies with a ping-pong `mmap` shared-memory framebuffer (`MSG_FRAME_SHM`) and `GLib.MappedFile`, lowering CPU usage with zero tearing or extra RAM bloat.
+- **Adaptive frame rate:** Runs at 30 FPS during active movement, dragging, and snowball bursts, drops to 15 FPS while calm/napping, and idles at ~8 Hz when hidden or paused.
+- **Dirty-rect clearing & tighter Wayland damage:** `FrameBuffer` now clears only the previous frame's dirty bounding box, optimizes `draw_soft_dot` squared-distance checks, and submits minimal `damage_buffer` regions on `wlr-layer-shell`.
+- **README demo:** Added an animated demo GIF to `README.md`.
+
+### Fixed
+- **GNOME Wayland drag release bug:** Added a full-stage invisible drag catcher and global pointer button-state failsafe in `extension.js` so dragging the cat outside a window or over another Wayland window always releases cleanly instead of sticking mid-air.
+- **Disposed actor warning:** Guarded tracked `MetaWindowActor` disconnect on `destroy` to eliminate disposed-object warnings in GNOME Shell logs.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
