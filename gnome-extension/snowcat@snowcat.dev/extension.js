@@ -158,6 +158,8 @@ export default class SnowCatExtension extends Extension {
         this._sendWindowsIdle = 0;
 
         this._dragging = false;
+        this._dragCatcher = null;
+        this._dragPollId = 0;
         this._stageSignals = [];
 
         this._indicator = null;
@@ -820,31 +822,71 @@ export default class SnowCatExtension extends Extension {
         if (this._dragging)
             return;
         this._dragging = true;
-        this._stageSignals.push(
-            global.stage.connect('motion-event', (_stage, event) => {
-                if (!this._dragging)
-                    return Clutter.EVENT_PROPAGATE;
-                const [gx, gy] = event.get_coords();
-                const lx = gx - this._overlayX;
-                const ly = gy - this._overlayY;
-                this._sendMouse(0, lx, ly, gx, gy);
+
+        // Full-stage invisible reactive catcher keeps pointer motion & button-release
+        // delivered even when the cursor moves outside the 48x48 cat hitbox or over
+        // native Wayland windows.
+        this._dragCatcher = new St.Widget({
+            name: 'snowcat-drag-catcher',
+            reactive: true,
+            x: 0,
+            y: 0,
+            width: global.stage.width,
+            height: global.stage.height,
+        });
+        this._dragCatcher.connect('motion-event', (_a, event) => {
+            if (!this._dragging)
                 return Clutter.EVENT_PROPAGATE;
-            }),
-            global.stage.connect('button-release-event', (_stage, event) => {
-                if (!this._dragging || event.get_button() !== 1)
-                    return Clutter.EVENT_PROPAGATE;
-                const [gx, gy] = event.get_coords();
-                const lx = gx - this._overlayX;
-                const ly = gy - this._overlayY;
+            const [gx, gy] = event.get_coords();
+            const lx = gx - this._overlayX;
+            const ly = gy - this._overlayY;
+            this._sendMouse(0, lx, ly, gx, gy);
+            return Clutter.EVENT_STOP;
+        });
+        this._dragCatcher.connect('button-release-event', (_a, event) => {
+            if (!this._dragging || event.get_button() !== 1)
+                return Clutter.EVENT_PROPAGATE;
+            const [gx, gy] = event.get_coords();
+            const lx = gx - this._overlayX;
+            const ly = gy - this._overlayY;
+            this._endDrag();
+            this._sendMouse(2, lx, ly, gx, gy);
+            return Clutter.EVENT_STOP;
+        });
+        Main.layoutManager.uiGroup.add_child(this._dragCatcher);
+        Main.layoutManager.uiGroup.set_child_above_sibling(this._dragCatcher, null);
+
+        // Failsafe poll: track global pointer and auto-release if Button 1 is no longer held
+        // (e.g. if overview/popup interrupted the release event), so the cat can never stick.
+        this._dragPollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, () => {
+            if (!this._dragging) {
+                this._dragPollId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const [gx, gy, mods] = global.get_pointer();
+            const lx = gx - this._overlayX;
+            const ly = gy - this._overlayY;
+            if ((mods & Clutter.ModifierType.BUTTON1_MASK) === 0) {
+                this._dragPollId = 0;
                 this._endDrag();
                 this._sendMouse(2, lx, ly, gx, gy);
-                return Clutter.EVENT_PROPAGATE;
-            })
-        );
+                return GLib.SOURCE_REMOVE;
+            }
+            this._sendMouse(0, lx, ly, gx, gy);
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     _endDrag() {
         this._dragging = false;
+        if (this._dragPollId) {
+            GLib.source_remove(this._dragPollId);
+            this._dragPollId = 0;
+        }
+        if (this._dragCatcher) {
+            this._dragCatcher.destroy();
+            this._dragCatcher = null;
+        }
         for (const id of this._stageSignals)
             global.stage.disconnect(id);
         this._stageSignals = [];
